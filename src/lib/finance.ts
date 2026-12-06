@@ -1,0 +1,85 @@
+import { z } from "zod";
+
+export const sessionStatusSchema = z.enum(["scheduled", "active", "completed", "cancelled"]);
+export type SessionStatus = z.infer<typeof sessionStatusSchema>;
+export const sessionWorkflowStepSchema = z.enum(["players", "teams", "match_setup", "result", "next_match", "summary"]);
+export type SessionWorkflowStep = z.infer<typeof sessionWorkflowStepSchema>;
+
+const draftBettingPairSchema = z.object({
+  id: z.string().uuid(),
+  playerAId: z.string().uuid(),
+  playerBId: z.string().uuid(),
+  amountPaise: z.number().int().nonnegative(),
+}).refine((pair) => pair.playerAId !== pair.playerBId, "A player cannot bet against themselves.");
+
+export const sessionSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string().trim().max(80),
+  sessionDate: z.string().date(),
+  startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  courtCostPaise: z.number().int().nonnegative(),
+  bookedByPlayerId: z.string().uuid(),
+  defaultBetPaise: z.number().int().nonnegative(),
+  status: sessionStatusSchema,
+  playerIds: z.array(z.string().uuid()).min(1).refine((ids) => new Set(ids).size === ids.length, "Session players must be unique."),
+  playersConfirmed: z.boolean().default(false),
+  workflowStep: sessionWorkflowStepSchema.default("players"),
+  draftTeamAPlayerIds: z.array(z.string().uuid()).max(2).default([]),
+  draftTeamBPlayerIds: z.array(z.string().uuid()).max(2).default([]),
+  draftBettingPairs: z.array(draftBettingPairSchema).max(2).default([]),
+  courtPayments: z.array(z.object({
+    id: z.string().uuid(),
+    fromPlayerId: z.string().uuid(),
+    toPlayerId: z.string().uuid(),
+    amountPaise: z.number().int().positive(),
+    createdAt: z.string().datetime(),
+  })),
+  createdAt: z.string().datetime(),
+}).refine((session) => session.playerIds.includes(session.bookedByPlayerId), {
+  message: "The person who booked the court must be attending.",
+  path: ["bookedByPlayerId"],
+}).refine((session) => session.courtPayments.every((payment) =>
+  session.playerIds.includes(payment.fromPlayerId)
+  && payment.toPlayerId === session.bookedByPlayerId
+  && payment.fromPlayerId !== payment.toPlayerId), {
+  message: "Court payments must be from an attending player to the court booker.",
+  path: ["courtPayments"],
+});
+
+export const sessionsSchema = z.array(sessionSchema);
+export type BadmintonSession = z.infer<typeof sessionSchema>;
+
+export function splitCourtCost(totalPaise: number, playerIds: string[]): Record<string, number> {
+  if (!Number.isSafeInteger(totalPaise) || totalPaise < 0) {
+    throw new RangeError("Court cost must be a non-negative whole number of paise.");
+  }
+  if (playerIds.length === 0 || new Set(playerIds).size !== playerIds.length) {
+    throw new RangeError("Court cost requires at least one unique attending player.");
+  }
+
+  const baseShare = Math.floor(totalPaise / playerIds.length);
+  const remainder = totalPaise % playerIds.length;
+  return Object.fromEntries(playerIds.map((playerId, index) => [
+    playerId,
+    baseShare + (index < remainder ? 1 : 0),
+  ]));
+}
+
+export function parseRupeesToPaise(value: string): number | null {
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value.trim());
+  if (!match) return null;
+  const rupees = Number(match[1]);
+  const paise = Number((match[2] ?? "").padEnd(2, "0"));
+  const total = rupees * 100 + paise;
+  return Number.isSafeInteger(total) ? total : null;
+}
+
+export function formatPaise(amountPaise: number): string {
+  return new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    minimumFractionDigits: amountPaise % 100 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(amountPaise / 100);
+}

@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { parseRupeesToPaise, sessionSchema, splitCourtCost } from "./finance";
+
+test("splits ₹600 equally across six attending players", () => {
+  const players = ["a", "b", "c", "d", "e", "f"];
+  const shares = splitCourtCost(60_000, players);
+
+  assert.deepEqual(Object.values(shares), [10_000, 10_000, 10_000, 10_000, 10_000, 10_000]);
+  assert.equal(Object.values(shares).reduce((sum, share) => sum + share, 0), 60_000);
+});
+
+test("distributes leftover paise deterministically without changing the total", () => {
+  const shares = splitCourtCost(1_000, ["a", "b", "c"]);
+
+  assert.deepEqual(shares, { a: 334, b: 333, c: 333 });
+  assert.equal(Object.values(shares).reduce((sum, share) => sum + share, 0), 1_000);
+});
+
+test("rejects an empty or duplicate attendance list", () => {
+  assert.throws(() => splitCourtCost(600, []), RangeError);
+  assert.throws(() => splitCourtCost(600, ["a", "a"]), RangeError);
+});
+
+test("parses rupees to exact integer paise", () => {
+  assert.equal(parseRupeesToPaise("600"), 60_000);
+  assert.equal(parseRupeesToPaise("50.5"), 5_050);
+  assert.equal(parseRupeesToPaise("0.01"), 1);
+  assert.equal(parseRupeesToPaise("-1"), null);
+  assert.equal(parseRupeesToPaise("1.001"), null);
+});
+
+test("legacy sessions receive workflow defaults without losing attendance", () => {
+  const session = sessionSchema.parse({
+    id: "00000000-0000-4000-8000-000000000001",
+    name: "Sunday Badminton",
+    sessionDate: "2026-12-06",
+    startTime: "10:00",
+    endTime: "12:00",
+    courtCostPaise: 60_000,
+    bookedByPlayerId: "00000000-0000-4000-8000-000000000002",
+    defaultBetPaise: 5_000,
+    status: "scheduled",
+    playerIds: ["00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000003"],
+    courtPayments: [],
+    createdAt: "2026-12-06T09:00:00.000Z",
+  });
+
+  assert.deepEqual(session.playerIds, [
+    "00000000-0000-4000-8000-000000000002",
+    "00000000-0000-4000-8000-000000000003",
+  ]);
+  assert.equal(session.playersConfirmed, false);
+  assert.equal(session.workflowStep, "players");
+  assert.deepEqual(session.draftTeamAPlayerIds, []);
+});

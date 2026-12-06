@@ -1,0 +1,1183 @@
+"use client";
+
+import {
+  Activity,
+  ArrowRight,
+  BadgeIndianRupee,
+  CalendarDays,
+  Check,
+  ChevronRight,
+  CirclePlus,
+  ClipboardList,
+  LayoutDashboard,
+  Pencil,
+  Search,
+  Settings2,
+  ShieldAlert,
+  Shuttlecock,
+  Trophy,
+  UsersRound,
+  X,
+  type LucideIcon,
+} from "lucide-react";
+import { z } from "zod";
+import { useMemo, useState, useSyncExternalStore, type FormEvent } from "react";
+import { createLocalStore } from "@/lib/local-store";
+import MatchesPage from "@/components/matches-page";
+import SettlementPage from "@/components/settlement-page";
+import SessionWorkflow from "@/components/session-workflow";
+import {
+  formatPaise,
+  parseRupeesToPaise,
+  sessionsSchema,
+  splitCourtCost,
+  type BadmintonSession,
+  type SessionStatus,
+} from "@/lib/finance";
+import {
+  matchesSchema,
+  type MatchRecord,
+} from "@/lib/matches";
+import {
+  bettingPaymentsSchema,
+  getBettingBalances,
+  getNetBettingSuggestions,
+  type BettingPayment,
+} from "@/lib/settlement";
+import { calculatePlayerStatistics, getLeaderboards } from "@/lib/statistics";
+
+const playerSchema = z.object({
+  name: z.string().trim().min(2, "Enter at least 2 characters.").max(40, "Name must be 40 characters or fewer."),
+  skillRating: z.number().int().min(1).max(5),
+});
+
+type Player = {
+  id: string;
+  name: string;
+  skillRating: number;
+  isActive: boolean;
+  createdAt: string;
+};
+
+const playersSchema = z.array(z.object({
+  id: z.string(),
+  name: z.string(),
+  skillRating: z.number().int().min(1).max(5),
+  isActive: z.boolean(),
+  createdAt: z.string(),
+}));
+
+const playersStore = createLocalStore("smashtrack.players.v1", playersSchema, [] as Player[]);
+const sessionsStore = createLocalStore("smashtrack.sessions.v1", sessionsSchema, [] as BadmintonSession[]);
+const matchesStore = createLocalStore("smashtrack.matches.v1", matchesSchema, [] as MatchRecord[]);
+const bettingPaymentsStore = createLocalStore("smashtrack.betting-payments.v1", bettingPaymentsSchema, [] as BettingPayment[]);
+
+type Section = "dashboard" | "players" | "sessions" | "matches" | "settlement" | "settings";
+
+const primaryNavigation: { id: "dashboard" | "players" | "sessions" | "matches" | "settlement"; label: string; icon: LucideIcon }[] = [
+  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { id: "players", label: "Players", icon: UsersRound },
+  { id: "sessions", label: "Sessions", icon: CalendarDays },
+  { id: "matches", label: "Matches", icon: ClipboardList },
+  { id: "settlement", label: "Settlement", icon: BadgeIndianRupee },
+];
+
+const skillNames: Record<number, string> = {
+  1: "Newbie",
+  2: "Manageable",
+  3: "Medium",
+  4: "Better player",
+  5: "Pro",
+};
+
+function initials(name: string) {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
+function SkillRating({ rating }: { rating: number }) {
+  return (
+    <span className="skill-dots" aria-label={`Skill rating ${rating} out of 5`}>
+      {[1, 2, 3, 4, 5].map((value) => (
+        <span className={`skill-dot${value <= rating ? " filled" : ""}`} key={value} />
+      ))}
+    </span>
+  );
+}
+
+function Brand({ onClick }: { onClick: () => void }) {
+  return (
+    <button className="brand brand-button" onClick={onClick} type="button">
+      <span className="brand-mark"><Activity size={18} strokeWidth={2.2} /></span>
+      <span className="brand-copy">
+        <strong>SmashTrack</strong>
+        <span>the court, accounted for</span>
+      </span>
+    </button>
+  );
+}
+
+export default function SmashTrack() {
+  const [section, setSection] = useState<Section>("dashboard");
+  const players = useSyncExternalStore(playersStore.subscribe, playersStore.getSnapshot, playersStore.getServerSnapshot);
+  const sessions = useSyncExternalStore(sessionsStore.subscribe, sessionsStore.getSnapshot, sessionsStore.getServerSnapshot);
+  const matches = useSyncExternalStore(matchesStore.subscribe, matchesStore.getSnapshot, matchesStore.getServerSnapshot);
+  const bettingPayments = useSyncExternalStore(bettingPaymentsStore.subscribe, bettingPaymentsStore.getSnapshot, bettingPaymentsStore.getServerSnapshot);
+  const [isPlayerDialogOpen, setIsPlayerDialogOpen] = useState(false);
+  const [editingPlayerId, setEditingPlayerId] = useState<string | null>(null);
+  const [playerName, setPlayerName] = useState("");
+  const [skillRating, setSkillRating] = useState(3);
+  const [formError, setFormError] = useState("");
+  const [storageError, setStorageError] = useState(false);
+  const [search, setSearch] = useState("");
+
+  const activePlayers = useMemo(() => players.filter((player) => player.isActive), [players]);
+  const filteredPlayers = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase();
+    return players
+      .filter((player) => !query || player.name.toLocaleLowerCase().includes(query))
+      .sort((a, b) => Number(b.isActive) - Number(a.isActive) || a.name.localeCompare(b.name));
+  }, [players, search]);
+
+  const sectionLabel = section === "settings"
+    ? "Settings"
+    : primaryNavigation.find((item) => item.id === section)?.label ?? "Dashboard";
+
+  function openAddPlayer() {
+    setEditingPlayerId(null);
+    setPlayerName("");
+    setSkillRating(3);
+    setFormError("");
+    setIsPlayerDialogOpen(true);
+  }
+
+  function openEditPlayer(player: Player) {
+    setEditingPlayerId(player.id);
+    setPlayerName(player.name);
+    setSkillRating(player.skillRating);
+    setFormError("");
+    setIsPlayerDialogOpen(true);
+  }
+
+  function savePlayer(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const result = playerSchema.safeParse({ name: playerName, skillRating });
+    if (!result.success) {
+      setFormError(result.error.issues[0]?.message ?? "Check the player details.");
+      return;
+    }
+
+    try {
+      if (editingPlayerId) {
+        playersStore.update((current) => current.map((player) => player.id === editingPlayerId
+          ? { ...player, name: result.data.name, skillRating: result.data.skillRating }
+          : player));
+      } else {
+        playersStore.update((current) => [...current, {
+          id: crypto.randomUUID(),
+          name: result.data.name,
+          skillRating: result.data.skillRating,
+          isActive: true,
+          createdAt: new Date().toISOString(),
+        }]);
+      }
+      setStorageError(false);
+    } catch {
+      setFormError("This browser could not save the roster. Check available storage and try again.");
+      return;
+    }
+    setIsPlayerDialogOpen(false);
+  }
+
+  function togglePlayer(playerId: string) {
+    try {
+      playersStore.update((current) => current.map((player) => player.id === playerId
+        ? { ...player, isActive: !player.isActive }
+        : player));
+      setStorageError(false);
+    } catch {
+      setStorageError(true);
+    }
+  }
+
+  function navigate(nextSection: Section) {
+    setSection(nextSection);
+    setSearch("");
+  }
+
+  function saveSession(session: BadmintonSession) {
+    const result = sessionsSchema.safeParse(
+      sessions.some((current) => current.id === session.id)
+        ? sessions.map((current) => current.id === session.id ? session : current)
+        : [...sessions, session],
+    );
+    if (!result.success) return false;
+    try {
+      sessionsStore.update(() => result.data);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function updateSessionStatus(sessionId: string, status: SessionStatus) {
+    try {
+      sessionsStore.update((current) => current.map((session) => session.id === sessionId
+        ? { ...session, status }
+        : session));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function recordCourtPayment(sessionId: string, fromPlayerId: string, amountPaise: number) {
+    const session = sessions.find((current) => current.id === sessionId);
+    if (!session || !Number.isSafeInteger(amountPaise) || amountPaise <= 0) return false;
+    const shares = splitCourtCost(session.courtCostPaise, session.playerIds);
+    const alreadyPaid = session.courtPayments
+      .filter((payment) => payment.fromPlayerId === fromPlayerId)
+      .reduce((total, payment) => total + payment.amountPaise, 0);
+    if (alreadyPaid + amountPaise > (shares[fromPlayerId] ?? 0)) return false;
+
+    try {
+      sessionsStore.update((current) => current.map((item) => item.id === sessionId
+        ? {
+          ...item,
+          courtPayments: [...item.courtPayments, {
+            id: crypto.randomUUID(),
+            fromPlayerId,
+            toPlayerId: item.bookedByPlayerId,
+            amountPaise,
+            createdAt: new Date().toISOString(),
+          }],
+        }
+        : item));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function saveMatch(match: MatchRecord) {
+    const next = matches.some((current) => current.id === match.id)
+      ? matches.map((current) => current.id === match.id ? match : current)
+      : [...matches, match];
+    const result = matchesSchema.safeParse(next);
+    if (!result.success) return false;
+    try {
+      matchesStore.update(() => result.data);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function deleteMatch(matchId: string) {
+    try {
+      matchesStore.update((current) => current.filter((match) => match.id !== matchId));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function persistSessionMatch(sessionId: string, match: MatchRecord, resultStatus: SessionStatus, workflowStep: BadmintonSession["workflowStep"]) {
+    const currentSession = sessions.find((session) => session.id === sessionId);
+    if (!currentSession || match.sessionId !== sessionId || !currentSession.playersConfirmed) return false;
+    const nextMatches = matches.some((item) => item.id === match.id)
+      ? matches.map((item) => item.id === match.id ? match : item)
+      : [...matches, match];
+    const matchResult = matchesSchema.safeParse(nextMatches);
+    const nextSessions = sessions.map((session) => session.id === sessionId
+      ? { ...session, status: resultStatus, workflowStep }
+      : session);
+    const sessionResult = sessionsSchema.safeParse(nextSessions);
+    if (!matchResult.success || !sessionResult.success) return false;
+
+    try {
+      matchesStore.update(() => matchResult.data);
+      sessionsStore.update(() => sessionResult.data);
+      return true;
+    } catch {
+      try {
+        matchesStore.update(() => matches);
+        sessionsStore.update(() => sessions);
+      } catch {
+        return false;
+      }
+      return false;
+    }
+  }
+
+  function startSessionMatch(sessionId: string, match: MatchRecord) {
+    const session = sessions.find((item) => item.id === sessionId);
+    if (!session || session.status === "completed" || session.status === "cancelled") return false;
+    if (match.status !== "in_progress" || match.winningTeam !== null) return false;
+    if (matches.some((item) => item.sessionId === sessionId && item.status === "in_progress")) return false;
+    if (matches.some((item) => item.sessionId === sessionId && item.matchNumber === match.matchNumber)) return false;
+    const matchPlayers = [...match.teamAPlayerIds, ...match.teamBPlayerIds];
+    if (matchPlayers.some((playerId) => !session.playerIds.includes(playerId))) return false;
+    return persistSessionMatch(sessionId, match, "active", "result");
+  }
+
+  function resolveSessionMatch(sessionId: string, match: MatchRecord) {
+    const existing = matches.find((item) => item.id === match.id && item.sessionId === sessionId);
+    if (!existing || existing.status !== "in_progress" || (match.status !== "completed" && match.status !== "abandoned")) return false;
+    return persistSessionMatch(sessionId, match, "active", "next_match");
+  }
+
+  function endSession(sessionId: string) {
+    if (matches.some((match) => match.sessionId === sessionId && match.status === "in_progress")) return false;
+    const session = sessions.find((item) => item.id === sessionId);
+    if (!session) return false;
+    return saveSession({ ...session, status: "completed", workflowStep: "summary" });
+  }
+
+  function recordBettingPayment(fromPlayerId: string, toPlayerId: string, amountPaise: number) {
+    const suggested = getNetBettingSuggestions(matches, bettingPayments)
+      .find((payment) => payment.fromPlayerId === fromPlayerId && payment.toPlayerId === toPlayerId);
+    if (!suggested || !Number.isSafeInteger(amountPaise) || amountPaise <= 0 || amountPaise > suggested.amountPaise) return false;
+    const result = bettingPaymentsSchema.safeParse([...bettingPayments, {
+      id: crypto.randomUUID(),
+      fromPlayerId,
+      toPlayerId,
+      amountPaise,
+      createdAt: new Date().toISOString(),
+    }]);
+    if (!result.success) return false;
+    try {
+      bettingPaymentsStore.update(() => result.data);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  return (
+    <div className="app-frame">
+      <aside className="sidebar" aria-label="Main navigation">
+        <Brand onClick={() => navigate("dashboard")} />
+        <nav className="nav-group">
+          <p className="nav-caption">Workspace</p>
+          {primaryNavigation.map(({ id, label, icon: Icon }) => (
+            <button
+              aria-current={section === id ? "page" : undefined}
+              className={`nav-item${section === id ? " active" : ""}`}
+              key={id}
+              onClick={() => navigate(id)}
+              type="button"
+            >
+              <Icon size={17} strokeWidth={1.8} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-bottom">
+          <button
+            aria-current={section === "settings" ? "page" : undefined}
+            className={`nav-item${section === "settings" ? " active" : ""}`}
+            onClick={() => navigate("settings")}
+            type="button"
+          >
+            <Settings2 size={17} strokeWidth={1.8} />
+            <span>Settings</span>
+          </button>
+          <div className="local-chip"><span />Local development mode</div>
+        </div>
+      </aside>
+
+      <div className="workspace">
+        <header className="mobile-header">
+          <Brand onClick={() => navigate("dashboard")} />
+          <span className="mobile-local">Local mode</span>
+        </header>
+        <header className="topbar">
+          <div className="crumbs"><button className="crumb-home" onClick={() => navigate("dashboard")} type="button">SmashTrack</button><ChevronRight size={13} /><strong>{sectionLabel}</strong></div>
+          <div className="topbar-actions">
+            <span className="date-label">Organizer workspace</span>
+            <span className="avatar-small" aria-label="Organizer">ST</span>
+          </div>
+        </header>
+
+        <main className="page-content">
+          {section === "dashboard" && (
+            <Dashboard
+              activePlayerCount={activePlayers.length}
+              onAddPlayer={openAddPlayer}
+              onCreateSession={() => navigate("sessions")}
+              onNavigate={navigate}
+              bettingPayments={bettingPayments}
+              matches={matches}
+              players={players}
+              sessions={sessions}
+            />
+          )}
+          {section === "players" && (
+            <PlayersPage
+              activePlayerCount={activePlayers.length}
+              filteredPlayers={filteredPlayers}
+              matches={matches}
+              players={players}
+              onAddPlayer={openAddPlayer}
+              onEditPlayer={openEditPlayer}
+              storageError={storageError}
+              onTogglePlayer={togglePlayer}
+              bettingPayments={bettingPayments}
+              sessions={sessions}
+              search={search}
+              setSearch={setSearch}
+            />
+          )}
+          {section === "sessions" && (
+            <SessionsPage
+              activePlayers={activePlayers}
+              matches={matches}
+              onAddPlayer={openAddPlayer}
+              onEditPlayer={openEditPlayer}
+              onEndSession={endSession}
+              onGoToPlayers={() => navigate("players")}
+              onRecordCourtPayment={recordCourtPayment}
+              onResolveMatch={resolveSessionMatch}
+              onSaveSession={saveSession}
+              onStartMatch={startSessionMatch}
+              onUpdateStatus={updateSessionStatus}
+              players={players}
+              sessions={sessions}
+            />
+          )}
+          {section === "matches" && (
+            <MatchesPage
+              matches={matches}
+              onDeleteMatch={deleteMatch}
+              onGoToSessions={() => navigate("sessions")}
+              onUpdateMatch={saveMatch}
+              players={players}
+              sessions={sessions}
+            />
+          )}
+          {section === "settlement" && (
+            <SettlementPage
+              bettingPayments={bettingPayments}
+              matches={matches}
+              onGoToSessions={() => navigate("sessions")}
+              onRecordBettingPayment={recordBettingPayment}
+              onRecordCourtPayment={recordCourtPayment}
+              players={players}
+              sessions={sessions}
+            />
+          )}
+          {section === "settings" && <SettingsPage playerCount={players.length} />}
+        </main>
+      </div>
+
+      <nav className="mobile-nav" aria-label="Primary navigation">
+        {primaryNavigation.map(({ id, label, icon: Icon }) => (
+          <button
+            aria-current={section === id ? "page" : undefined}
+            className={`mobile-nav-item${section === id ? " active" : ""}`}
+            key={id}
+            onClick={() => navigate(id)}
+            type="button"
+          >
+            <Icon size={19} strokeWidth={1.8} />
+            <span>{label}</span>
+          </button>
+        ))}
+      </nav>
+
+      {isPlayerDialogOpen && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setIsPlayerDialogOpen(false);
+          }}
+        >
+          <section aria-labelledby="player-dialog-title" aria-modal="true" className="modal" role="dialog">
+            <div className="modal-heading">
+              <div>
+                <h2 id="player-dialog-title">{editingPlayerId ? "Edit player" : "Add a player"}</h2>
+                <p>Keep the roster current. Skill ratings stay under organizer control.</p>
+              </div>
+              <button aria-label="Close dialog" className="icon-button" onClick={() => setIsPlayerDialogOpen(false)} type="button">
+                <X size={17} />
+              </button>
+            </div>
+            <form onSubmit={savePlayer}>
+              <div className="field">
+                <label htmlFor="player-name">Player name</label>
+                <input
+                  autoFocus
+                  autoComplete="off"
+                  id="player-name"
+                  maxLength={40}
+                  onChange={(event) => setPlayerName(event.target.value)}
+                  placeholder="e.g. Sushanth"
+                  value={playerName}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="player-rating">Skill rating</label>
+                <select id="player-rating" onChange={(event) => setSkillRating(Number(event.target.value))} value={skillRating}>
+                  {[5, 4, 3, 2, 1].map((rating) => (
+                    <option key={rating} value={rating}>{rating} · {skillNames[rating]}</option>
+                  ))}
+                </select>
+                <span className="field-hint">Manually assigned. Match results never change this rating.</span>
+              </div>
+              {formError && <p className="form-error" role="alert">{formError}</p>}
+              <div className="modal-actions">
+                <button className="button button-secondary" onClick={() => setIsPlayerDialogOpen(false)} type="button">Cancel</button>
+                <button className="button button-primary" type="submit">
+                  <Check size={15} />{editingPlayerId ? "Save changes" : "Add player"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Dashboard({
+  activePlayerCount,
+  onAddPlayer,
+  onCreateSession,
+  onNavigate,
+  bettingPayments,
+  matches,
+  players,
+  sessions,
+}: {
+  activePlayerCount: number;
+  onAddPlayer: () => void;
+  onCreateSession: () => void;
+  onNavigate: (section: Section) => void;
+  bettingPayments: BettingPayment[];
+  matches: MatchRecord[];
+  players: Player[];
+  sessions: BadmintonSession[];
+}) {
+  const activePlayers = players.filter((player) => player.isActive);
+  const leaders = getLeaderboards(activePlayers.map((player) => player.id), matches, sessions, bettingPayments);
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <p className="eyebrow">COURTSIDE LEDGER / 01</p>
+          <h1>Dashboard</h1>
+          <p>Your group at a glance.</p>
+        </div>
+        <button className="button button-secondary" onClick={() => onNavigate("players")} type="button">
+          <UsersRound size={15} />Manage players
+        </button>
+      </div>
+
+      <section className="hero">
+        <div className="hero-copy">
+          <p className="eyebrow">BADMINTON, TOGETHER</p>
+          <h1>More court time.<br />Less scorekeeping.</h1>
+          <p>Keep your roster close and the numbers clear, so everyone can get back to the next game.</p>
+          <button className="button button-primary" onClick={onCreateSession} type="button">
+            <CalendarDays size={16} />Create a session
+          </button>
+        </div>
+        <div className="hero-mark" aria-hidden="true"><Shuttlecock /></div>
+      </section>
+
+      <section aria-label="Group overview" className="stats-strip">
+        <Stat label="Active players" value={activePlayerCount} detail={`${players.length} on roster`} />
+        <Stat label="Sessions held" value={sessions.length} detail={sessions.length ? "In your group" : "No sessions yet"} />
+        <Stat label="Matches played" value={matches.length} detail={matches.length ? "Completed results" : "No results yet"} />
+        <Stat label="Outstanding" value={formatPaise(
+          sessions.reduce((total, session) => {
+            const shares = splitCourtCost(session.courtCostPaise, session.playerIds);
+            return total + session.playerIds
+              .filter((playerId) => playerId !== session.bookedByPlayerId)
+              .reduce((sessionTotal, playerId) => sessionTotal + Math.max(0, (shares[playerId] ?? 0) - session.courtPayments
+                .filter((payment) => payment.fromPlayerId === playerId)
+                .reduce((paid, payment) => paid + payment.amountPaise, 0)), 0);
+          }, 0) + [...getBettingBalances(matches, bettingPayments).values()]
+            .filter((balance) => balance < 0)
+            .reduce((sum, balance) => sum + Math.abs(balance), 0),
+        )} detail="Court + betting" />
+      </section>
+
+      <div className="dashboard-lower">
+        <section>
+          <div className="section-title-row">
+            <div><h2>Player roster</h2><p>{activePlayerCount} active in the group</p></div>
+            <button className="button button-quiet" onClick={() => onNavigate("players")} type="button">
+              View all <ArrowRight size={14} />
+            </button>
+          </div>
+          {activePlayers.length === 0 ? (
+            <div className="empty-state">
+              <UsersRound size={18} />
+              <strong>Your roster starts here</strong>
+              <p>Add the players in your group. Ratings help balance doubles teams later.</p>
+              <button className="button button-secondary" onClick={onAddPlayer} type="button">Add player</button>
+            </div>
+          ) : (
+            <div className="roster-preview">
+              {activePlayers.slice(0, 4).map((player) => (
+                <div className="roster-line" key={player.id}>
+                  <span className="player-avatar">{initials(player.name)}</span>
+                  <span className="roster-name">{player.name}</span>
+                  <SkillRating rating={player.skillRating} />
+                  <span className="skill-label">{skillNames[player.skillRating]}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section>
+          <div className="section-title-row">
+            <div><h2>Quick actions</h2><p>Keep the group moving</p></div>
+          </div>
+          <div className="quick-actions">
+            <button className="quick-action" onClick={onAddPlayer} type="button">
+              <span className="quick-icon"><CirclePlus size={17} /></span>
+              <span className="quick-title">Add a player<span className="quick-description">Grow the active roster</span></span>
+              <ArrowRight size={15} color="#89958d" />
+            </button>
+            <button className="quick-action" onClick={onCreateSession} type="button">
+              <span className="quick-icon"><CalendarDays size={17} /></span>
+              <span className="quick-title">Create a session<span className="quick-description">Set the court and attendee list</span></span>
+              <ArrowRight size={15} color="#89958d" />
+            </button>
+            <button className="quick-action" onClick={() => onNavigate("matches")} type="button">
+              <span className="quick-icon"><Trophy size={17} /></span>
+              <span className="quick-title">Match history<span className="quick-description">See results from the group</span></span>
+              <ArrowRight size={15} color="#89958d" />
+            </button>
+            <button className="quick-action" onClick={() => onNavigate("settlement")} type="button">
+              <span className="quick-icon"><BadgeIndianRupee size={17} /></span>
+              <span className="quick-title">Group balances<span className="quick-description">Court costs and match bets</span></span>
+              <ArrowRight size={15} color="#89958d" />
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <section className="dashboard-leaderboard">
+        <div className="section-title-row"><div><h2>Player leaders</h2><p>Results, not ratings. Skill levels stay manual.</p></div></div>
+        {matches.length === 0 ? (
+          <div className="leaderboard-empty">Leaderboards appear after the group records its first completed match.</div>
+        ) : (
+          <div className="leaderboard-grid">
+            <div className="leaderboard-item"><span>Most wins</span><strong>{leaders.mostWins ? players.find((player) => player.id === leaders.mostWins?.playerId)?.name : "—"}</strong><small>{leaders.mostWins ? `${leaders.mostWins.wins} wins` : "No wins yet"}</small></div>
+            <div className="leaderboard-item"><span>Best win rate</span><strong>{leaders.bestWinPercentage ? players.find((player) => player.id === leaders.bestWinPercentage?.playerId)?.name : "—"}</strong><small>{leaders.bestWinPercentage ? `${leaders.bestWinPercentage.winPercentage.toFixed(0)}% · ${leaders.bestWinPercentage.matchesPlayed} matches` : "Requires 3 matches"}</small></div>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+function Stat({ label, value, detail }: { label: string; value: string | number; detail: string }) {
+  return (
+    <div className="stat-item">
+      <span className="stat-label">{label}</span>
+      <div className="stat-value">{value}</div>
+      <span className="stat-detail">{detail}</span>
+    </div>
+  );
+}
+
+function PlayersPage({
+  activePlayerCount,
+  filteredPlayers,
+  matches,
+  players,
+  bettingPayments,
+  sessions,
+  onAddPlayer,
+  onEditPlayer,
+  onTogglePlayer,
+  storageError,
+  search,
+  setSearch,
+}: {
+  activePlayerCount: number;
+  filteredPlayers: Player[];
+  matches: MatchRecord[];
+  players: Player[];
+  bettingPayments: BettingPayment[];
+  sessions: BadmintonSession[];
+  onAddPlayer: () => void;
+  onEditPlayer: (player: Player) => void;
+  onTogglePlayer: (playerId: string) => void;
+  storageError: boolean;
+  search: string;
+  setSearch: (value: string) => void;
+}) {
+  const [detailPlayerId, setDetailPlayerId] = useState<string | null>(null);
+  const detailPlayer = players.find((player) => player.id === detailPlayerId) ?? null;
+  const detailStats = detailPlayer
+    ? calculatePlayerStatistics(detailPlayer.id, matches, sessions, bettingPayments)
+    : null;
+  const detailMatches = detailPlayer
+    ? matches.filter((match) => [...match.teamAPlayerIds, ...match.teamBPlayerIds].includes(detailPlayer.id))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 5)
+    : [];
+
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <p className="eyebrow">YOUR BADMINTON GROUP</p>
+          <h1>Players</h1>
+          <p>{activePlayerCount} active player{activePlayerCount === 1 ? "" : "s"} in the roster.</p>
+        </div>
+        <button className="button button-primary" onClick={onAddPlayer} type="button"><CirclePlus size={15} />Add player</button>
+      </div>
+
+      <div className="local-notice" role="status">
+        <ShieldAlert size={15} />
+        {storageError
+          ? <span><strong>Could not save this change.</strong> Check available browser storage and try again.</span>
+          : <span><strong>Local development mode.</strong> Roster changes are stored only in this browser. Supabase authentication and shared data access are not connected in this build.</span>}
+      </div>
+
+      <div className="player-toolbar">
+        <label className="search-wrap">
+          <Search size={16} />
+          <input aria-label="Search players" onChange={(event) => setSearch(event.target.value)} placeholder="Search players" value={search} />
+        </label>
+        <button className="button button-secondary" onClick={onAddPlayer} type="button"><CirclePlus size={15} />Add player</button>
+      </div>
+
+      <div className="player-table">
+        <div className="player-table-head"><span>Player</span><span>Skill rating</span><span>Status</span><span /></div>
+        {filteredPlayers.length === 0 ? (
+          <div className="empty-table">
+            {search ? <Search size={20} /> : <UserRoundPlusIcon />}
+            <strong>{search ? "No players match that search" : "No players added yet"}</strong>
+            <p>{search ? "Try a different name." : "Add the people in your group to start building the roster."}</p>
+            {!search && <button className="button button-primary" onClick={onAddPlayer} type="button"><CirclePlus size={15} />Add first player</button>}
+          </div>
+        ) : filteredPlayers.map((player) => (
+          <div className={`player-row${player.isActive ? "" : " inactive-row"}`} key={player.id}>
+            <div className="player-cell-name">
+              <span className="player-avatar">{initials(player.name)}</span>
+              <span className="player-name-copy"><button className="player-open-button" onClick={() => setDetailPlayerId(player.id)} type="button">{player.name}</button><span>Added {new Intl.DateTimeFormat("en", { month: "short", year: "numeric" }).format(new Date(player.createdAt))}</span></span>
+            </div>
+            <div className="player-rating-cell"><SkillRating rating={player.skillRating} /><span className="skill-label">{skillNames[player.skillRating]}</span></div>
+            <div className="player-status-cell"><span className={`status-label${player.isActive ? "" : " inactive"}`}>{player.isActive ? "Active" : "Inactive"}</span></div>
+            <div className="player-actions">
+              <button aria-label={`Edit ${player.name}`} className="icon-button" onClick={() => onEditPlayer(player)} title="Edit player" type="button"><Pencil size={15} /></button>
+              <button className="text-action" onClick={() => onTogglePlayer(player.id)} type="button">{player.isActive ? "Deactivate" : "Reactivate"}</button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="skill-guide" aria-label="Skill rating guide">
+        {[5, 4, 3, 2, 1].map((rating) => (
+          <div className="skill-guide-item" key={rating}><strong>{rating} · {skillNames[rating]}</strong><span>{rating === 5 ? "Pro" : rating === 4 ? "Better player" : rating === 3 ? "Medium" : rating === 2 ? "Manageable" : "Newbie"}</span></div>
+        ))}
+      </div>
+      {detailPlayer && detailStats && (
+        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDetailPlayerId(null); }}>
+          <section aria-labelledby="player-detail-title" aria-modal="true" className="modal player-detail-modal" role="dialog">
+            <div className="modal-heading">
+              <div><p className="eyebrow">PLAYER PROFILE</p><h2 id="player-detail-title">{detailPlayer.name}</h2><p>Manual skill rating {detailPlayer.skillRating} · {skillNames[detailPlayer.skillRating]}</p></div>
+              <button aria-label="Close player details" className="icon-button" onClick={() => setDetailPlayerId(null)} type="button"><X size={17} /></button>
+            </div>
+            <div className="player-detail-stats">
+              <div><span>Matches</span><strong>{detailStats.matchesPlayed}</strong></div>
+              <div><span>Wins</span><strong>{detailStats.wins}</strong></div>
+              <div><span>Losses</span><strong>{detailStats.losses}</strong></div>
+              <div><span>Win rate</span><strong>{detailStats.winPercentage.toFixed(0)}%</strong></div>
+            </div>
+            <div className="player-detail-balances">
+              <div><span>Betting net</span><strong className={detailStats.netBettingPaise >= 0 ? "receivable" : "payable"}>{formatPaise(detailStats.netBettingPaise)}</strong><small>{detailStats.netBettingPaise > 0 ? "To receive" : detailStats.netBettingPaise < 0 ? "To pay" : "Settled"}</small></div>
+              <div><span>Court balance</span><strong className={detailStats.courtBalancePaise >= 0 ? "receivable" : "payable"}>{formatPaise(Math.abs(detailStats.courtBalancePaise))}</strong><small>{detailStats.courtBalancePaise > 0 ? "To receive" : detailStats.courtBalancePaise < 0 ? "To pay" : "Settled"}</small></div>
+            </div>
+            <div className="player-detail-history">
+              <div className="section-title-row"><div><h2>Recent matches</h2><p>Latest five completed results.</p></div></div>
+              {detailMatches.length === 0 ? <p className="player-history-empty">No matches recorded yet.</p> : detailMatches.map((match) => {
+                const isWinner = match.winningTeam === "A"
+                  ? match.teamAPlayerIds.includes(detailPlayer.id)
+                  : match.teamBPlayerIds.includes(detailPlayer.id);
+                const teammates = match.winningTeam === "A" ? match.teamAPlayerIds : match.teamBPlayerIds;
+                return <div className="player-history-row" key={match.id}><span className={`player-result-mark${isWinner ? " win" : " loss"}`}>{isWinner ? "W" : "L"}</span><span><strong>Match {match.matchNumber}</strong><small>{teammates.filter((id) => id !== detailPlayer.id).map((id) => players.find((player) => player.id === id)?.name ?? "Removed player").join(" + ")}</small></span><time>{new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(new Date(match.createdAt))}</time></div>;
+              })}
+            </div>
+          </section>
+        </div>
+      )}
+    </>
+  );
+}
+
+function UserRoundPlusIcon() {
+  return <UsersRound size={20} />;
+}
+
+type SessionDraft = {
+  name: string;
+  sessionDate: string;
+  startTime: string;
+  endTime: string;
+  courtCost: string;
+  bookedByPlayerId: string;
+  defaultBet: string;
+  playerIds: string[];
+};
+
+function amountToInput(amountPaise: number) {
+  return `${Math.floor(amountPaise / 100)}.${String(amountPaise % 100).padStart(2, "0")}`;
+}
+
+function SessionsPage({
+  activePlayers,
+  matches,
+  onAddPlayer,
+  onEditPlayer,
+  onEndSession,
+  onGoToPlayers,
+  onRecordCourtPayment,
+  onResolveMatch,
+  onSaveSession,
+  onStartMatch,
+  onUpdateStatus,
+  players,
+  sessions,
+}: {
+  activePlayers: Player[];
+  matches: MatchRecord[];
+  onAddPlayer: () => void;
+  onEditPlayer: (player: Player) => void;
+  onEndSession: (sessionId: string) => boolean;
+  onGoToPlayers: () => void;
+  onRecordCourtPayment: (sessionId: string, fromPlayerId: string, amountPaise: number) => boolean;
+  onResolveMatch: (sessionId: string, match: MatchRecord) => boolean;
+  onSaveSession: (session: BadmintonSession) => boolean;
+  onStartMatch: (sessionId: string, match: MatchRecord) => boolean;
+  onUpdateStatus: (sessionId: string, status: SessionStatus) => boolean;
+  players: Player[];
+  sessions: BadmintonSession[];
+}) {
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingSession, setEditingSession] = useState<BadmintonSession | null>(null);
+  const [draft, setDraft] = useState<SessionDraft | null>(null);
+  const [error, setError] = useState("");
+  const [paymentTarget, setPaymentTarget] = useState<{ sessionId: string; playerId: string; duePaise: number } | null>(null);
+  const [paymentAmount, setPaymentAmount] = useState("");
+  const [paymentError, setPaymentError] = useState("");
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+
+  function openCreate() {
+    setEditingSession(null);
+    setError("");
+    setDraft({
+      name: "",
+      sessionDate: new Date().toISOString().slice(0, 10),
+      startTime: "19:00",
+      endTime: "21:00",
+      courtCost: "600",
+      bookedByPlayerId: activePlayers[0]?.id ?? "",
+      defaultBet: "50",
+      playerIds: activePlayers[0] ? [activePlayers[0].id] : [],
+    });
+    setDialogOpen(true);
+  }
+
+  function openEdit(session: BadmintonSession) {
+    setEditingSession(session);
+    setError("");
+    setDraft({
+      name: session.name,
+      sessionDate: session.sessionDate,
+      startTime: session.startTime,
+      endTime: session.endTime,
+      courtCost: amountToInput(session.courtCostPaise),
+      bookedByPlayerId: session.bookedByPlayerId,
+      defaultBet: amountToInput(session.defaultBetPaise),
+      playerIds: session.playerIds,
+    });
+    setDialogOpen(true);
+  }
+
+  function updateDraft<Key extends keyof SessionDraft>(key: Key, value: SessionDraft[Key]) {
+    setDraft((current) => current ? { ...current, [key]: value } : current);
+  }
+
+  function saveSession(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!draft) return;
+    const courtCostPaise = parseRupeesToPaise(draft.courtCost);
+    const defaultBetPaise = parseRupeesToPaise(draft.defaultBet);
+    if (courtCostPaise === null || defaultBetPaise === null) {
+      setError("Enter valid amounts with up to two decimal places.");
+      return;
+    }
+    if (draft.endTime <= draft.startTime) {
+      setError("End time must be later than start time.");
+      return;
+    }
+    if (draft.playerIds.length === 0 || !draft.playerIds.includes(draft.bookedByPlayerId)) {
+      setError("Select at least one attending player, including the court booker.");
+      return;
+    }
+    if (editingSession?.courtPayments.length) {
+      const attendeesChanged = [...draft.playerIds].sort().join() !== [...editingSession.playerIds].sort().join();
+      if (attendeesChanged || courtCostPaise !== editingSession.courtCostPaise || draft.bookedByPlayerId !== editingSession.bookedByPlayerId) {
+        setError("Attendance, court cost, and booker cannot change after payments are recorded.");
+        return;
+      }
+    }
+
+    const nextSession: BadmintonSession = {
+      id: editingSession?.id ?? crypto.randomUUID(),
+      name: draft.name.trim() || "Badminton session",
+      sessionDate: draft.sessionDate,
+      startTime: draft.startTime,
+      endTime: draft.endTime,
+      courtCostPaise,
+      bookedByPlayerId: draft.bookedByPlayerId,
+      defaultBetPaise,
+      status: editingSession?.status ?? "scheduled",
+      playerIds: draft.playerIds,
+      playersConfirmed: editingSession?.playersConfirmed ?? false,
+      workflowStep: editingSession?.workflowStep ?? "players",
+      draftTeamAPlayerIds: editingSession?.draftTeamAPlayerIds ?? [],
+      draftTeamBPlayerIds: editingSession?.draftTeamBPlayerIds ?? [],
+      draftBettingPairs: editingSession?.draftBettingPairs ?? [],
+      courtPayments: editingSession?.courtPayments ?? [],
+      createdAt: editingSession?.createdAt ?? new Date().toISOString(),
+    };
+    if (!onSaveSession(nextSession)) {
+      setError("The session could not be saved. Check the details and available browser storage.");
+      return;
+    }
+    setDialogOpen(false);
+    setDraft(null);
+    setSelectedSessionId(nextSession.id);
+  }
+
+  function changeStatus(session: BadmintonSession, status: SessionStatus) {
+    if (status === "cancelled" && !window.confirm("Cancel this session? Its expense records will remain available.")) return;
+    if (!onUpdateStatus(session.id, status)) setError("The session status could not be saved.");
+  }
+
+  function openPayment(sessionId: string, playerId: string, duePaise: number) {
+    setPaymentTarget({ sessionId, playerId, duePaise });
+    setPaymentAmount(amountToInput(duePaise));
+    setPaymentError("");
+  }
+
+  function savePayment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!paymentTarget) return;
+    const amountPaise = parseRupeesToPaise(paymentAmount);
+    if (amountPaise === null || amountPaise <= 0 || amountPaise > paymentTarget.duePaise) {
+      setPaymentError("Enter an amount greater than ₹0 and no more than the remaining share.");
+      return;
+    }
+    if (!onRecordCourtPayment(paymentTarget.sessionId, paymentTarget.playerId, amountPaise)) {
+      setPaymentError("This payment could not be recorded. Refresh the session and try again.");
+      return;
+    }
+    setPaymentTarget(null);
+  }
+
+  const orderedSessions = [...sessions].sort((a, b) =>
+    `${b.sessionDate}T${b.startTime}`.localeCompare(`${a.sessionDate}T${a.startTime}`));
+  const selectedSession = sessions.find((session) => session.id === selectedSessionId);
+
+  if (selectedSession) {
+    return <SessionWorkflow
+      key={selectedSession.id}
+      matches={matches.filter((match) => match.sessionId === selectedSession.id)}
+      onAddPlayer={onAddPlayer}
+      onBack={() => setSelectedSessionId(null)}
+      onEditPlayer={onEditPlayer}
+      onEndSession={onEndSession}
+      onResolveMatch={onResolveMatch}
+      onStartMatch={onStartMatch}
+      onUpdateSession={onSaveSession}
+      players={players}
+      session={selectedSession}
+    />;
+  }
+
+  return (
+    <>
+      <div className="page-heading">
+        <div><p className="eyebrow">COURT BOOKINGS & ATTENDANCE</p><h1>Sessions</h1><p>Set the court, invite the group, split the cost.</p></div>
+        <button className="button button-primary" disabled={activePlayers.length === 0} onClick={openCreate} type="button"><CirclePlus size={15} />New session</button>
+      </div>
+
+      <div className="local-notice" role="status">
+        <ShieldAlert size={15} />
+        <span><strong>Local development mode.</strong> Sessions and payment entries are stored only in this browser; the Supabase data adapter is not connected yet.</span>
+      </div>
+
+      {activePlayers.length === 0 && (
+        <div className="empty-state session-empty">
+          <UsersRound size={19} /><strong>Add players before creating a session</strong>
+          <p>Only active roster members can attend and share court expenses.</p>
+          <button className="button button-secondary" onClick={onGoToPlayers} type="button">Open player roster<ArrowRight size={14} /></button>
+        </div>
+      )}
+
+      {sessions.length === 0 && activePlayers.length > 0 && (
+        <div className="empty-state session-empty">
+          <CalendarDays size={20} /><strong>No sessions booked yet</strong>
+          <p>Create a session to set the court cost, choose attendees, and calculate each person’s share.</p>
+          <button className="button button-primary" onClick={openCreate} type="button"><CirclePlus size={15} />Create first session</button>
+        </div>
+      )}
+
+      <div className="sessions-list">
+        {orderedSessions.map((session) => {
+          const shares = splitCourtCost(session.courtCostPaise, session.playerIds);
+          const booker = players.find((player) => player.id === session.bookedByPlayerId);
+          const amountReceived = session.courtPayments.reduce((sum, payment) => sum + payment.amountPaise, 0);
+          const amountToReceive = session.playerIds
+            .filter((id) => id !== session.bookedByPlayerId)
+            .reduce((sum, id) => sum + (shares[id] ?? 0), 0);
+          return (
+            <article className="session-card" key={session.id}>
+              <div className="session-card-header">
+                <div>
+                  <div className="session-title-line">
+                    <h2>{session.name}</h2>
+                    <span className={`session-status status-${session.status}`}>{session.status === "active" ? "In progress" : session.status}</span>
+                  </div>
+                  <p>{new Intl.DateTimeFormat("en", { weekday: "short", month: "short", day: "numeric", year: "numeric" }).format(new Date(`${session.sessionDate}T00:00:00`))} · {session.startTime}–{session.endTime}</p>
+                </div>
+                {session.status === "scheduled" && (
+                  <button className="button button-secondary" onClick={() => openEdit(session)} type="button"><Pencil size={14} />Edit</button>
+                )}
+              </div>
+
+              <div className="session-metrics">
+                <div><span>Court cost</span><strong>{formatPaise(session.courtCostPaise)}</strong></div>
+                <div><span>Attending</span><strong>{session.playerIds.length} players</strong></div>
+                <div><span>Default bet</span><strong>{formatPaise(session.defaultBetPaise)}</strong></div>
+                <div><span>Paid by</span><strong>{booker?.name ?? "Unknown player"}</strong></div>
+              </div>
+
+              <div className="court-ledger">
+                <div className="court-ledger-heading">
+                  <div><h3>Court expense split</h3><span>{formatPaise(amountReceived)} of {formatPaise(amountToReceive)} received by {booker?.name ?? "the booker"}</span></div>
+                  <span className="court-share-total">{formatPaise(session.courtCostPaise)} total</span>
+                </div>
+                <div className="court-rows">
+                  {session.playerIds.map((playerId) => {
+                    const player = players.find((item) => item.id === playerId);
+                    const sharePaise = shares[playerId] ?? 0;
+                    const paidPaise = session.courtPayments
+                      .filter((payment) => payment.fromPlayerId === playerId)
+                      .reduce((sum, payment) => sum + payment.amountPaise, 0);
+                    const isBooker = playerId === session.bookedByPlayerId;
+                    const duePaise = Math.max(0, sharePaise - paidPaise);
+                    const isSettled = isBooker || duePaise === 0;
+                    return (
+                      <div className="court-row" key={playerId}>
+                        <span className="player-avatar">{player ? initials(player.name) : "?"}</span>
+                        <span className="court-player-copy"><strong>{player?.name ?? "Removed player"}</strong><span>Share {formatPaise(sharePaise)}{isBooker ? " · paid upfront" : ""}</span></span>
+                        <span className={`court-payment-status${isSettled ? " paid" : paidPaise ? " partial" : ""}`}>
+                          {isBooker ? "Booker" : duePaise === 0 ? "Paid" : paidPaise > 0 ? `${formatPaise(paidPaise)} paid` : "Unpaid"}
+                        </span>
+                        {!isBooker && duePaise > 0 && (
+                          <button className="text-action" onClick={() => openPayment(session.id, playerId, duePaise)} type="button">Record payment</button>
+                        )}
+                        {!isBooker && duePaise === 0 && paidPaise > 0 && <span className="court-due">Settled</span>}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="session-card-footer">
+                <span>{session.playerIds.length} attending · {session.status === "scheduled" ? "Not started" : session.status === "active" ? "Changes locked" : "Session closed"}</span>
+                <div>
+                  {session.status === "scheduled" && <button className="text-action" onClick={() => changeStatus(session, "cancelled")} type="button">Cancel session</button>}
+                    {session.status !== "cancelled" && <button className="button button-primary" onClick={() => setSelectedSessionId(session.id)} type="button">{session.status === "completed" ? "View summary" : session.status === "active" ? "Open live session" : "Continue setup"}<ArrowRight size={14} /></button>}
+                </div>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+
+      {dialogOpen && draft && (
+        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDialogOpen(false); }}>
+          <section aria-labelledby="session-dialog-title" aria-modal="true" className="modal session-modal" role="dialog">
+            <div className="modal-heading">
+              <div><h2 id="session-dialog-title">{editingSession ? "Edit session" : "Create a session"}</h2><p>Set the court booking and default bet. Attendees are selected next.</p></div>
+              <button aria-label="Close dialog" className="icon-button" onClick={() => setDialogOpen(false)} type="button"><X size={17} /></button>
+            </div>
+            <form onSubmit={saveSession}>
+              <div className="field"><label htmlFor="session-name">Session name <span className="field-hint">Optional</span></label><input id="session-name" maxLength={80} onChange={(event) => updateDraft("name", event.target.value)} placeholder="Sunday Badminton" value={draft.name} /></div>
+              <div className="session-form-grid">
+                <div className="field"><label htmlFor="session-date">Date</label><input id="session-date" onChange={(event) => updateDraft("sessionDate", event.target.value)} required type="date" value={draft.sessionDate} /></div>
+                <div className="field"><label htmlFor="session-booker">Court booked by</label><select id="session-booker" onChange={(event) => {
+                  const bookedByPlayerId = event.target.value;
+                  setDraft((current) => current ? { ...current, bookedByPlayerId, playerIds: editingSession ? (current.playerIds.includes(bookedByPlayerId) ? current.playerIds : [...current.playerIds, bookedByPlayerId]) : [bookedByPlayerId] } : current);
+                }} required value={draft.bookedByPlayerId}>{activePlayers.map((player) => <option key={player.id} value={player.id}>{player.name}</option>)}</select></div>
+                <div className="field"><label htmlFor="session-start">Starts</label><input id="session-start" onChange={(event) => updateDraft("startTime", event.target.value)} required type="time" value={draft.startTime} /></div>
+                <div className="field"><label htmlFor="session-end">Ends</label><input id="session-end" onChange={(event) => updateDraft("endTime", event.target.value)} required type="time" value={draft.endTime} /></div>
+                <div className="field"><label htmlFor="court-cost">Court cost (₹)</label><input id="court-cost" inputMode="decimal" onChange={(event) => updateDraft("courtCost", event.target.value)} placeholder="600" value={draft.courtCost} /></div>
+                <div className="field"><label htmlFor="default-bet">Default bet (₹)</label><input id="default-bet" inputMode="decimal" onChange={(event) => updateDraft("defaultBet", event.target.value)} placeholder="50" value={draft.defaultBet} /><span className="field-hint">Per individual betting pair.</span></div>
+              </div>
+              <p className="session-create-next-step">Attending players will be selected and confirmed after this booking is created.</p>
+              {error && <p className="form-error" role="alert">{error}</p>}
+              <div className="modal-actions"><button className="button button-secondary" onClick={() => setDialogOpen(false)} type="button">Cancel</button><button className="button button-primary" type="submit"><Check size={15} />{editingSession ? "Save changes" : "Create session"}</button></div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {paymentTarget && (
+        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setPaymentTarget(null); }}>
+          <section aria-labelledby="payment-dialog-title" aria-modal="true" className="modal" role="dialog">
+            <div className="modal-heading"><div><h2 id="payment-dialog-title">Record court payment</h2><p>Enter the amount actually received. This will be added to the payment history.</p></div><button aria-label="Close dialog" className="icon-button" onClick={() => setPaymentTarget(null)} type="button"><X size={17} /></button></div>
+            <form onSubmit={savePayment}>
+              <div className="field"><label htmlFor="court-payment-amount">Amount received (₹)</label><input autoFocus id="court-payment-amount" inputMode="decimal" onChange={(event) => setPaymentAmount(event.target.value)} value={paymentAmount} /><span className="field-hint">Remaining share: {formatPaise(paymentTarget.duePaise)}</span></div>
+              {paymentError && <p className="form-error" role="alert">{paymentError}</p>}
+              <div className="modal-actions"><button className="button button-secondary" onClick={() => setPaymentTarget(null)} type="button">Cancel</button><button className="button button-primary" type="submit"><Check size={15} />Confirm payment</button></div>
+            </form>
+          </section>
+        </div>
+      )}
+    </>
+  );
+}
+
+function SettingsPage({ playerCount }: { playerCount: number }) {
+  return (
+    <>
+      <div className="page-heading">
+        <div><p className="eyebrow">PREFERENCES & DATA</p><h1>Settings</h1><p>Storage and application status.</p></div>
+      </div>
+      <div className="notice-panel">
+        <h2>Data connection</h2>
+        <div className="setting-row">
+          <div><strong>Current mode</strong><span>Saved records are limited to this browser and device.</span></div>
+          <div className="setting-value">Local development</div>
+        </div>
+        <div className="setting-row">
+          <div><strong>Players stored here</strong><span>Roster data remains in browser storage after refresh.</span></div>
+          <div className="setting-value">{playerCount}</div>
+        </div>
+        <div className="setting-row">
+          <div><strong>Shared database</strong><span>The database schema is prepared, but authentication and shared data access are not connected in this build.</span></div>
+          <div className="setting-value">Not connected</div>
+        </div>
+      </div>
+    </>
+  );
+}

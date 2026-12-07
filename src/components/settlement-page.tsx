@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDownRight, ArrowUpRight, BadgeIndianRupee, Check, CircleHelp, ShieldAlert, X } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ArrowUpRight, BadgeIndianRupee, Check, CircleHelp, ShieldAlert, X } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 import { formatPaise, parseRupeesToPaise, splitCourtCost, type BadmintonSession } from "@/lib/finance";
 import { calculateBettingTransactions, type MatchRecord } from "@/lib/matches";
@@ -83,14 +83,14 @@ export default function SettlementPage({
   return (
     <>
       <div className="page-heading">
-        <div><p className="eyebrow">GROUP MONEY, CLEARLY SEPARATED</p><h1>Settlement</h1><p>Court expenses and match bets keep separate ledgers.</p></div>
+        <div><p className="eyebrow">GROUP MONEY, CLEARLY SEPARATED</p><h1>Settlement</h1><p>Court expenses and match payments are tracked separately.</p></div>
       </div>
 
       <div className="local-notice" role="status"><ShieldAlert size={15} /><span><strong>Local development mode.</strong> Balances and confirmed payment entries are stored only in this browser.</span></div>
 
       <section className="settlement-overview" aria-label="Combined outstanding summary">
         <div><span>Court still owed</span><strong>{formatPaise(courtOutstanding)}</strong></div>
-        <div><span>Betting still owed</span><strong>{formatPaise(bettingOutstanding)}</strong></div>
+        <div><span>Match payments outstanding</span><strong>{formatPaise(bettingOutstanding)}</strong></div>
         <div className="settlement-combined"><span>Combined outstanding</span><strong>{formatPaise(courtOutstanding + bettingOutstanding)}</strong></div>
       </section>
 
@@ -127,28 +127,28 @@ export default function SettlementPage({
       </section>
 
       <section className="settlement-section betting-settlement-section">
-        <div className="settlement-section-heading"><div><p className="eyebrow">LEDGER B</p><h2>Match betting</h2><p>Original person-to-person bets stay visible in match history.</p></div><div className="ledger-total"><span>Unsettled bets</span><strong>{formatPaise(bettingOutstanding)}</strong></div></div>
+        <div className="settlement-section-heading"><div><p className="eyebrow">LEDGER B</p><h2>Match payments</h2><p>Payments from completed matches are listed here.</p></div><div className="ledger-total"><span>Outstanding</span><strong>{formatPaise(bettingOutstanding)}</strong></div></div>
         {matches.length === 0 ? (
-          <div className="empty-state"><BadgeIndianRupee size={18} /><strong>No betting transactions yet</strong><p>Completed matches create one transaction for each saved betting pair.</p></div>
+          <div className="empty-state"><BadgeIndianRupee size={18} /><strong>No match payments yet</strong><p>Payments appear here after you record a match result.</p></div>
         ) : (
           <>
-            <div className="betting-summary-line"><span>{bettingTransactions.length} original pair transactions</span><span>{bettingPayments.length} confirmed payments</span></div>
+            <div className="betting-summary-line"><span>{bettingTransactions.length} match payments</span><span>{bettingPayments.length} confirmed</span></div>
             <div className="player-balance-list">
-              {playerBalances.length === 0 ? <div className="settled-note"><Check size={14} />All match betting balances are settled.</div> : playerBalances.map(({ playerId, balance }) => (
+              {playerBalances.length === 0 ? <div className="settled-note"><Check size={14} />All match payments are settled.</div> : playerBalances.map(({ playerId, balance }) => (
                 <div className="player-balance-row" key={playerId}>
-                  <span className="player-balance-icon">{balance > 0 ? <ArrowDownRight size={15} /> : <ArrowUpRight size={15} />}</span>
+                  <span className={`player-balance-icon ${balance > 0 ? "receivable" : "payable"}`} aria-label={balance > 0 ? "To receive" : "To pay"}>{balance > 0 ? <ArrowDownRight size={15} /> : <ArrowUpRight size={15} />}</span>
                   <strong>{playerName(playerId)}</strong>
-                  <span>{balance > 0 ? "should receive" : "owes"}</span>
+                  <span>{balance > 0 ? "To receive" : "To pay"}</span>
                   <b className={balance > 0 ? "receivable" : "payable"}>{formatPaise(Math.abs(balance))}</b>
                 </div>
               ))}
             </div>
             {bettingSuggestions.length > 0 && (
               <div className="betting-suggestions">
-                <div className="suggestion-heading"><div><h3>Suggested payments</h3><p>Calculated from net balances to reduce transfers. Not marked paid until confirmed.</p></div><CircleHelp size={16} /></div>
+                <div className="suggestion-heading"><div><h3>Suggested payments</h3><p>These transfers settle balances with fewer payments. They are not marked paid until confirmed.</p></div><CircleHelp size={16} /></div>
                 {bettingSuggestions.map((payment, index) => (
                   <div className="suggested-payment" key={`${payment.fromPlayerId}-${payment.toPlayerId}-${index}`}>
-                    <span className="suggested-direction"><strong>{playerName(payment.fromPlayerId)}</strong><span>pays</span><strong>{playerName(payment.toPlayerId)}</strong></span>
+                    <span aria-label={`${playerName(payment.fromPlayerId)} pays ${playerName(payment.toPlayerId)}`} className="suggested-direction" role="img"><strong>{playerName(payment.fromPlayerId)}</strong><ArrowRight aria-hidden="true" className="transfer-arrow" size={14} /><strong>{playerName(payment.toPlayerId)}</strong></span>
                     <strong className="suggested-amount">{formatPaise(payment.amountPaise)}</strong>
                     <button className="button button-secondary" onClick={() => openPayment("betting", payment)} type="button">Record payment</button>
                   </div>

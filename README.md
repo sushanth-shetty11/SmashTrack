@@ -4,7 +4,7 @@ Mobile-first badminton group tracker built with Next.js, TypeScript, Tailwind CS
 
 ## Session Flow
 
-Create a booking, select and confirm attendees, generate or manually choose teams, confirm individual betting pairs and amount, start the match, then record a winner or abandon it. Completed results show each person-to-person payment and offer a next match without recreating the session. Ending the session opens its match, player, betting, court-share, and settlement summary. Matches are always attached to their session.
+Create a booking, select and confirm attendees, generate or manually choose teams, confirm player pairings and the match amount, start the match, then record a winner or cancel it. Completed results show each person-to-person payment and offer a next match without recreating the session. Ending the session opens its match, player, match-payment, court-share, and settlement summary. Matches are always attached to their session.
 
 ## Run Locally
 
@@ -23,11 +23,11 @@ npm run lint
 npm run build
 ```
 
-The unit tests cover exact paise splits, team balancing, person-to-person bet direction, minimum-transfer settlement, player statistics, and the win-rate minimum.
+The unit tests cover exact paise splits, team balancing, person-to-person payment direction, minimum-transfer settlement, player statistics, and the win-rate minimum.
 
 ## Supabase Schema
 
-The initial normalized schema is in `supabase/migrations/202612060001_initial_schema.sql`. It defines group membership, players, sessions, attendance, matches, individual betting pairs, original betting transactions, court payments, settlements, RLS policies, audit logging, and the atomic `save_match_result` RPC.
+The initial normalized schema is in `supabase/migrations/202612060001_initial_schema.sql`. It defines group membership, players, sessions, attendance, matches, player pairings, match payments, court payments, settlements, RLS policies, audit logging, and the atomic `save_match_result` RPC.
 
 To prepare a Supabase project:
 

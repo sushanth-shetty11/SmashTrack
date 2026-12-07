@@ -50,6 +50,12 @@ export const sessionSchema = z.object({
 export const sessionsSchema = z.array(sessionSchema);
 export type BadmintonSession = z.infer<typeof sessionSchema>;
 
+export function canDeleteSession(session: BadmintonSession, matchCount: number): boolean {
+  return (session.status === "scheduled" || session.status === "cancelled")
+    && matchCount === 0
+    && session.courtPayments.length === 0;
+}
+
 export function splitCourtCost(totalPaise: number, playerIds: string[]): Record<string, number> {
   if (!Number.isSafeInteger(totalPaise) || totalPaise < 0) {
     throw new RangeError("Court cost must be a non-negative whole number of paise.");

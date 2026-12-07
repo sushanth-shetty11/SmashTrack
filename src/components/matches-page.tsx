@@ -54,7 +54,7 @@ export default function MatchesPage({
 
   function correctWinner(match: MatchRecord, winningTeam: "A" | "B") {
     if (match.status === "in_progress" || match.winningTeam === winningTeam) return;
-    if (!window.confirm(`Save Team ${winningTeam} as the winner? Betting transactions will be recalculated from the saved pairs.`)) return;
+    if (!window.confirm(`Save Team ${winningTeam} as the winner? Match payments will be recalculated from the saved pairings.`)) return;
     if (!onUpdateMatch({ ...match, winningTeam, status: "completed", updatedAt: new Date().toISOString() })) {
       setError("The corrected result could not be saved.");
     } else {
@@ -64,7 +64,7 @@ export default function MatchesPage({
 
   function deleteMatch(match: MatchRecord) {
     if (match.status === "in_progress") return;
-    if (!window.confirm(`Delete match ${match.matchNumber}? Its betting transactions will be removed.`)) return;
+    if (!window.confirm(`Delete match ${match.matchNumber}? Its match payments will be removed.`)) return;
     if (!onDeleteMatch(match.id)) setError("The match could not be deleted.");
     else setError("");
   }
@@ -74,7 +74,7 @@ export default function MatchesPage({
   return (
     <>
       <div className="page-heading">
-        <div><p className="eyebrow">SESSION MATCH HISTORY</p><h1>Matches</h1><p>Results, saved pairings, and individual betting transactions.</p></div>
+        <div><p className="eyebrow">SESSION MATCH HISTORY</p><h1>Matches</h1><p>Results, saved pairings, and match payments.</p></div>
         <button className="button button-primary" onClick={onGoToSessions} type="button">Open sessions<ArrowRight size={14} /></button>
       </div>
 
@@ -112,12 +112,12 @@ export default function MatchesPage({
                     <span className="history-session-name">{sessionName(match.sessionId)}</span>
                   </summary>
                   <div className="history-expanded">
-                    <div className="history-meta"><span>{new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(match.createdAt))}</span><span>{transactions.length} betting transactions</span></div>
+                    <div className="history-meta"><span>{new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(match.createdAt))}</span><span>{transactions.length} match payments</span></div>
                     <div className="history-pairs">{match.bettingPairs.map((pair) => {
                       const transaction = transactions.find((item) =>
                         (item.fromPlayerId === pair.playerAId && item.toPlayerId === pair.playerBId)
                         || (item.fromPlayerId === pair.playerBId && item.toPlayerId === pair.playerAId));
-                      return <div className="history-pair" key={pair.id}><span>{playerName(pair.playerAId)} vs {playerName(pair.playerBId)}</span><strong>{formatPaise(pair.amountPaise)}</strong>{transaction ? <small>{playerName(transaction.fromPlayerId)} owes {playerName(transaction.toPlayerId)}</small> : <small>{match.status === "in_progress" ? "Result not recorded" : "No transaction created"}</small>}</div>;
+                      return <div className="history-pair" key={pair.id}><span>{playerName(pair.playerAId)} vs {playerName(pair.playerBId)}</span><strong>{formatPaise(pair.amountPaise)}</strong>{transaction ? <small className="transfer-copy" aria-label={`${playerName(transaction.fromPlayerId)} pays ${playerName(transaction.toPlayerId)}`}>{playerName(transaction.fromPlayerId)} → {playerName(transaction.toPlayerId)}</small> : <small>{match.status === "in_progress" ? "Result not recorded" : "No payment created"}</small>}</div>;
                     })}</div>
                     <div className="history-actions"><span>Transactions are derived from these saved pairs.</span>{match.status === "abandoned" && <><button className="text-action" onClick={() => correctWinner(match, "A")} type="button">Team A won</button><button className="text-action" onClick={() => correctWinner(match, "B")} type="button">Team B won</button></>}{match.status === "completed" && <button className="text-action" onClick={() => correctWinner(match, match.winningTeam === "A" ? "B" : "A")} type="button">Correct winner</button>}{match.status !== "in_progress" && <button className="text-action danger-action" onClick={() => deleteMatch(match)} type="button"><X size={12} />Delete match</button>}</div>
                   </div>

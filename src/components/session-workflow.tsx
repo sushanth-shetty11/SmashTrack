@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ArrowRight,
   ArrowLeft,
   CalendarDays,
   Check,
@@ -8,6 +9,7 @@ import {
   Pencil,
   RotateCcw,
   Shuffle,
+  Trash2,
   Trophy,
   UsersRound,
 } from "lucide-react";
@@ -16,6 +18,7 @@ import { formatPaise, parseRupeesToPaise, splitCourtCost, type BadmintonSession,
 import { calculateBettingTransactions, generateTeams, type MatchRecord, type TeamMode } from "@/lib/matches";
 import { getBalances, getCourtSuggestions, getNetBettingSuggestions } from "@/lib/settlement";
 import { calculatePlayerStatistics } from "@/lib/statistics";
+import { skillNames } from "@/lib/player-skills";
 
 type Player = { id: string; name: string; skillRating: number; isActive: boolean; createdAt: string };
 
@@ -43,6 +46,7 @@ export default function SessionWorkflow({
   onBack,
   onAddPlayer,
   onEditPlayer,
+  onRequestDeletePlayer,
   onUpdateSession,
   onStartMatch,
   onResolveMatch,
@@ -54,6 +58,7 @@ export default function SessionWorkflow({
   onBack: () => void;
   onAddPlayer: () => void;
   onEditPlayer: (player: Player) => void;
+  onRequestDeletePlayer: (player: Player) => void;
   onUpdateSession: (session: BadmintonSession) => boolean;
   onStartMatch: (sessionId: string, match: MatchRecord) => boolean;
   onResolveMatch: (sessionId: string, match: MatchRecord) => boolean;
@@ -61,6 +66,7 @@ export default function SessionWorkflow({
 }) {
   const [betAmount, setBetAmount] = useState(() => amountToInput(session.draftBettingPairs[0]?.amountPaise ?? session.defaultBetPaise));
   const [error, setError] = useState("");
+  const [endConfirmationOpen, setEndConfirmationOpen] = useState(false);
 
   const sessionMatches = matches.filter((match) => match.sessionId === session.id).sort((a, b) => a.matchNumber - b.matchNumber);
   const attendingPlayers = session.playerIds
@@ -208,11 +214,11 @@ export default function SessionWorkflow({
   function startMatch() {
     const amountPaise = parseRupeesToPaise(betAmount);
     if (amountPaise === null || amountPaise < 0) {
-      setError("Enter a valid betting amount with up to two decimal places.");
+      setError("Enter a valid match amount with up to two decimal places.");
       return;
     }
     if (session.draftBettingPairs.length !== 2) {
-      setError("Confirm both individual betting pairs before starting the match.");
+      setError("Confirm both player pairings before starting the match.");
       return;
     }
     const now = new Date().toISOString();
@@ -252,8 +258,17 @@ export default function SessionWorkflow({
   }
 
   function finishSession() {
-    if (!window.confirm("End this session and open its summary? You can still view the match history.")) return;
-    if (!onEndSession(session.id)) setError("Could not end the session. Try again.");
+    setError("");
+    setEndConfirmationOpen(true);
+  }
+
+  function confirmEndSession() {
+    if (!onEndSession(session.id)) {
+      setError("Could not end the session. Try again.");
+      return;
+    }
+    setError("");
+    setEndConfirmationOpen(false);
   }
 
   const transactions = sessionMatches.flatMap((match) => calculateBettingTransactions(match));
@@ -285,8 +300,11 @@ export default function SessionWorkflow({
           <div className="workflow-player-list">
             {players.map((player) => (
               <div className={`workflow-player${player.isActive ? "" : " is-inactive"}`} key={player.id}>
-                <label className="workflow-player-select"><input checked={session.playerIds.includes(player.id)} disabled={!player.isActive || player.id === session.bookedByPlayerId} onChange={() => togglePlayer(player.id)} type="checkbox" /><span className="player-avatar">{playerInitials(player.name)}</span><span className="workflow-player-copy"><strong>{player.name}{player.id === session.bookedByPlayerId ? " · Booked court" : ""}</strong><small>Skill {player.skillRating} · {player.skillRating === 5 ? "Pro" : player.skillRating === 4 ? "Better player" : player.skillRating === 3 ? "Medium" : player.skillRating === 2 ? "Manageable" : "Newbie"}{player.isActive ? "" : " · Inactive"}</small></span></label>
-                <button aria-label={`Edit ${player.name} rating`} className="icon-button" onClick={() => onEditPlayer(player)} title="Edit player rating" type="button"><Pencil size={14} /></button>
+                <label className="workflow-player-select"><input checked={session.playerIds.includes(player.id)} disabled={!player.isActive || player.id === session.bookedByPlayerId} onChange={() => togglePlayer(player.id)} type="checkbox" /><span className="player-avatar">{playerInitials(player.name)}</span><span className="workflow-player-copy"><strong>{player.name}{player.id === session.bookedByPlayerId ? " · Court booker" : ""}</strong><small>{skillNames[player.skillRating]} · {player.skillRating}/5{player.isActive ? "" : " · Inactive"}</small></span></label>
+                <div className="workflow-player-actions">
+                  <button aria-label={`Edit ${player.name} rating`} className="icon-button" onClick={() => onEditPlayer(player)} title="Edit player rating" type="button"><Pencil size={14} /></button>
+                  <button aria-label={`Delete ${player.name}`} className="icon-button delete-player-button" onClick={() => onRequestDeletePlayer(player)} title="Delete player" type="button"><Trash2 size={14} /></button>
+                </div>
               </div>
             ))}
           </div>
@@ -315,11 +333,11 @@ export default function SessionWorkflow({
 
       {session.workflowStep === "match_setup" && session.status !== "completed" && (
         <section className="workflow-panel">
-          <div className="workflow-panel-heading"><div><p className="eyebrow">STEP 4 · MATCH {nextMatchNumber}</p><h2>Confirm the match and individual bets</h2><p>Betting is between opposing individuals, not a pooled team bet.</p></div><button className="button button-secondary" onClick={() => updateSession({ workflowStep: "teams", draftBettingPairs: [] })} type="button"><Pencil size={14} />Change teams</button></div>
+          <div className="workflow-panel-heading"><div><p className="eyebrow">STEP 4 · MATCH {nextMatchNumber}</p><h2>Confirm player pairings</h2><p>Each player is paired with one opponent. Set the amount for each pairing.</p></div><button className="button button-secondary" onClick={() => updateSession({ workflowStep: "teams", draftBettingPairs: [] })} type="button"><Pencil size={14} />Change teams</button></div>
           <div className="workflow-match-teams"><div className="workflow-team-summary team-a"><span>TEAM A</span>{teamA.map((id) => <strong key={id}>{playerName(id)}</strong>)}</div><span className="workflow-versus">vs</span><div className="workflow-team-summary team-b"><span>TEAM B</span>{teamB.map((id) => <strong key={id}>{playerName(id)}</strong>)}</div></div>
-          <div className="field workflow-bet-field"><label htmlFor="workflow-bet-amount">Bet amount per individual pairing (₹)</label><input id="workflow-bet-amount" inputMode="decimal" onChange={(event) => setBetAmountValue(event.target.value)} value={betAmount} /><span className="field-hint">Starts from the session default of {formatPaise(session.defaultBetPaise)}. Change it for this match if needed.</span></div>
-          <div className="workflow-pairings-heading"><div><h3>Betting pair assignments</h3><span>Each Team A player bets against exactly one Team B player.</span></div><button className="text-action" onClick={swapPairings} type="button"><RotateCcw size={13} />Swap opposing players</button></div>
-          <div className="workflow-pairing-list">{session.draftBettingPairs.map((pair, index) => <div className="workflow-pairing-row" key={pair.id}><span className="pair-number">{index + 1}</span><select aria-label={`Bet pair ${index + 1} Team A player`} onChange={(event) => changePair(index, "playerAId", event.target.value)} value={pair.playerAId}>{teamA.map((id) => <option key={id} value={id}>{playerName(id)}</option>)}</select><span className="pair-vs">vs</span><select aria-label={`Bet pair ${index + 1} Team B player`} onChange={(event) => changePair(index, "playerBId", event.target.value)} value={pair.playerBId}>{teamB.map((id) => <option key={id} value={id}>{playerName(id)}</option>)}</select><strong>{formatPaise(parseRupeesToPaise(betAmount) ?? pair.amountPaise)}</strong></div>)}</div>
+          <div className="field workflow-bet-field"><label htmlFor="workflow-bet-amount">Amount per pairing (₹)</label><input id="workflow-bet-amount" inputMode="decimal" onChange={(event) => setBetAmountValue(event.target.value)} value={betAmount} /><span className="field-hint">Starts from the session default of {formatPaise(session.defaultBetPaise)}. Change it for this match if needed.</span></div>
+          <div className="workflow-pairings-heading"><div><h3>Player pairings</h3><span>Check who is paired together. The amount is tracked for each pair.</span></div><button className="text-action" onClick={swapPairings} type="button"><RotateCcw size={13} />Swap opponents</button></div>
+          <div className="workflow-pairing-list">{session.draftBettingPairs.map((pair, index) => <div className="workflow-pairing-row" key={pair.id}><span className="pair-number">{index + 1}</span><select aria-label={`Pair ${index + 1} Team A player`} onChange={(event) => changePair(index, "playerAId", event.target.value)} value={pair.playerAId}>{teamA.map((id) => <option key={id} value={id}>{playerName(id)}</option>)}</select><span className="pair-vs">vs</span><select aria-label={`Pair ${index + 1} Team B player`} onChange={(event) => changePair(index, "playerBId", event.target.value)} value={pair.playerBId}>{teamB.map((id) => <option key={id} value={id}>{playerName(id)}</option>)}</select><strong>{formatPaise(parseRupeesToPaise(betAmount) ?? pair.amountPaise)}</strong></div>)}</div>
           {error && <p className="form-error" role="alert">{error}</p>}
           <div className="workflow-actions"><button className="button button-secondary" onClick={() => updateSession({ workflowStep: "teams" })} type="button"><ArrowLeft size={14} />Back to teams</button><button className="button button-primary" onClick={startMatch} type="button"><Trophy size={15} />Start match {nextMatchNumber}</button></div>
         </section>
@@ -327,9 +345,9 @@ export default function SessionWorkflow({
 
       {session.workflowStep === "result" && currentMatch && (
         <section className="workflow-panel result-panel">
-          <div className="workflow-panel-heading"><div><p className="eyebrow">STEP 5 · MATCH {currentMatch.matchNumber} IN PROGRESS</p><h2>Who won?</h2><p>Choose the result. Abandoned matches do not create betting transactions.</p></div><span className="session-status status-active">Match live</span></div>
+          <div className="workflow-panel-heading"><div><p className="eyebrow">STEP 5 · MATCH {currentMatch.matchNumber} IN PROGRESS</p><h2>Who won?</h2><p>Choose the result. Cancelled matches do not create match payments.</p></div><span className="session-status status-active">Match live</span></div>
           <div className="workflow-match-teams"><div className="workflow-team-summary team-a"><span>TEAM A</span>{currentMatch.teamAPlayerIds.map((id) => <strong key={id}>{playerName(id)}</strong>)}</div><span className="workflow-versus">vs</span><div className="workflow-team-summary team-b"><span>TEAM B</span>{currentMatch.teamBPlayerIds.map((id) => <strong key={id}>{playerName(id)}</strong>)}</div></div>
-          <div className="workflow-pairing-list result-pairings">{currentMatch.bettingPairs.map((pair) => <div className="workflow-pairing-row" key={pair.id}><span className="pair-number">Bet</span><strong>{playerName(pair.playerAId)}</strong><span className="pair-vs">vs</span><strong>{playerName(pair.playerBId)}</strong><strong>{formatPaise(pair.amountPaise)}</strong></div>)}</div>
+          <div className="workflow-pairing-list result-pairings">{currentMatch.bettingPairs.map((pair, index) => <div className="workflow-pairing-row" key={pair.id}><span className="pair-number">{index + 1}</span><strong>{playerName(pair.playerAId)}</strong><span className="pair-vs">vs</span><strong>{playerName(pair.playerBId)}</strong><strong>{formatPaise(pair.amountPaise)}</strong></div>)}</div>
           <div className="workflow-winner-actions"><button className="winner-button winner-a" onClick={() => resolveMatch("A")} type="button"><Trophy size={17} /><span>Team A won</span><span className="winner-members">{currentMatch.teamAPlayerIds.map(playerName).join(" + ")}</span></button><button className="winner-button winner-b" onClick={() => resolveMatch("B")} type="button"><Trophy size={17} /><span>Team B won</span><span className="winner-members">{currentMatch.teamBPlayerIds.map(playerName).join(" + ")}</span></button></div>
           <SessionLiveOverview session={session} matches={sessionMatches} playerName={playerName} />
           <button className="abandoned-button" onClick={() => resolveMatch(null)} type="button">Abandoned / Cancelled</button>
@@ -338,8 +356,8 @@ export default function SessionWorkflow({
 
       {session.workflowStep === "next_match" && previousMatch && session.status !== "completed" && (
         <section className="workflow-panel next-match-panel">
-          <div className="workflow-panel-heading"><div><p className="eyebrow">STEP 6 · MATCH {previousMatch.matchNumber} RESULT</p><h2>{previousMatch.status === "abandoned" ? "Match abandoned" : `Team ${previousMatch.winningTeam} won`}</h2><p>{previousMatch.status === "abandoned" ? "No betting transactions were created." : `Winning: Team ${previousMatch.winningTeam === "A" ? "A" : "B"} · ${previousMatch.winningTeam === "A" ? previousMatch.teamAPlayerIds.map(playerName).join(" + ") : previousMatch.teamBPlayerIds.map(playerName).join(" + ")} · Losing team: ${previousMatch.winningTeam === "A" ? previousMatch.teamBPlayerIds.map(playerName).join(" + ") : previousMatch.teamAPlayerIds.map(playerName).join(" + ")}.`}</p></div><span className={`session-status${previousMatch.status === "completed" ? " status-active" : ""}`}>{previousMatch.status === "completed" ? "Result saved" : "No bets"}</span></div>
-          {previousMatch.status === "completed" && <div className="result-transaction-list">{calculateBettingTransactions(previousMatch).map((transaction) => <div className="result-transaction-row" key={`${transaction.matchId}-${transaction.fromPlayerId}-${transaction.toPlayerId}`}><span><strong>{playerName(transaction.fromPlayerId)}</strong><small>owes</small><strong>{playerName(transaction.toPlayerId)}</strong></span><b>{formatPaise(transaction.amountPaise)}</b></div>)}</div>}
+          <div className="workflow-panel-heading"><div><p className="eyebrow">STEP 6 · MATCH {previousMatch.matchNumber} RESULT</p><h2>{previousMatch.status === "abandoned" ? "Match cancelled" : `Team ${previousMatch.winningTeam} won`}</h2><p>{previousMatch.status === "abandoned" ? "No match payments were created." : `Winning: Team ${previousMatch.winningTeam === "A" ? "A" : "B"} · ${previousMatch.winningTeam === "A" ? previousMatch.teamAPlayerIds.map(playerName).join(" + ") : previousMatch.teamBPlayerIds.map(playerName).join(" + ")} · Losing team: ${previousMatch.winningTeam === "A" ? previousMatch.teamBPlayerIds.map(playerName).join(" + ") : previousMatch.teamAPlayerIds.map(playerName).join(" + ")}.`}</p></div><span className={`session-status${previousMatch.status === "completed" ? " status-active" : ""}`}>{previousMatch.status === "completed" ? "Result saved" : "No payments"}</span></div>
+          {previousMatch.status === "completed" && <div className="result-transaction-list">{calculateBettingTransactions(previousMatch).map((transaction) => <div className="result-transaction-row" key={`${transaction.matchId}-${transaction.fromPlayerId}-${transaction.toPlayerId}`}><span aria-label={`${playerName(transaction.fromPlayerId)} pays ${playerName(transaction.toPlayerId)}`} role="img"><strong>{playerName(transaction.fromPlayerId)}</strong><ArrowRight aria-hidden="true" className="transfer-arrow" size={14} /><strong>{playerName(transaction.toPlayerId)}</strong></span><b>{formatPaise(transaction.amountPaise)}</b></div>)}</div>}
           <SessionLiveOverview session={session} matches={sessionMatches} playerName={playerName} />
           {error && <p className="form-error" role="alert">{error}</p>}
           <div className="workflow-actions next-match-actions"><button className="button button-secondary" onClick={finishSession} type="button">End session</button><button className="button button-primary" onClick={startNextMatch} type="button"><Dices size={15} />Next match · #{nextMatchNumber}</button></div>
@@ -349,15 +367,38 @@ export default function SessionWorkflow({
       {session.status === "completed" || session.workflowStep === "summary" ? (
         <section className="workflow-panel session-summary-panel">
           <div className="workflow-panel-heading"><div><p className="eyebrow">SESSION COMPLETE</p><h2>{session.name} summary</h2><p>{sessionDate} · {sessionMatches.length} matches recorded · {session.playerIds.length} confirmed players</p></div><span className="session-status">Completed</span></div>
-          <div className="summary-match-list"><h3>Match results and individual transactions</h3>{sessionMatches.length === 0 ? <p className="summary-empty">No matches were played in this session.</p> : sessionMatches.map((match) => <MatchSummary key={match.id} match={match} playerName={playerName} />)}</div>
+          <div className="summary-match-list"><h3>Match results and payments</h3>{sessionMatches.length === 0 ? <p className="summary-empty">No matches were played in this session.</p> : sessionMatches.map((match) => <MatchSummary key={match.id} match={match} playerName={playerName} />)}</div>
           <section className="summary-player-results"><div className="summary-section-heading"><h3>Player results</h3><span>Completed matches only · skill ratings stay manual</span></div><div className="summary-result-header"><span>Player</span><span>Skill</span><span>W–L</span><span>Win rate</span></div>{attendingPlayers.map((player) => { const stats = calculatePlayerStatistics(player.id, sessionMatches, [session], []); return <div className="summary-result-row" key={player.id}><strong>{player.name}</strong><span>{player.skillRating} / 5</span><span>{stats.wins}–{stats.losses}</span><b>{stats.winPercentage.toFixed(0)}%</b></div>; })}</section>
           <div className="summary-ledger-grid">
-            <section><div className="summary-section-heading"><h3>Betting balances</h3><span>Separate from court expenses</span></div>{attendingPlayers.map((player) => { const stats = calculatePlayerStatistics(player.id, sessionMatches, [], []); const net = bettingBalances.get(player.id) ?? 0; return <div className="summary-balance-row" key={player.id}><span>{player.name}</span><small>Receivable {formatPaise(stats.bettingWonPaise)} · owes {formatPaise(stats.bettingLostPaise)}</small><strong className={net > 0 ? "receivable" : net < 0 ? "payable" : ""}>{net > 0 ? "Net receives " : net < 0 ? "Net owes " : "Net settled "}{formatPaise(Math.abs(net))}</strong></div>; })}<SuggestedTransfers title="Suggested betting transfers" payments={bettingSuggestions} playerName={playerName} /></section>
-            <section><div className="summary-section-heading"><h3>Court expenses</h3><span>{formatPaise(session.courtCostPaise)} booked by {playerName(session.bookedByPlayerId)}</span></div>{session.playerIds.map((playerId) => { const share = courtShares[playerId] ?? 0; const isBooker = playerId === session.bookedByPlayerId; const paid = isBooker ? share : courtReceivedByPlayer.get(playerId) ?? 0; const due = isBooker ? 0 : Math.max(0, share - paid); return <div className="summary-balance-row" key={playerId}><span>{playerName(playerId)}</span><small>Share {formatPaise(share)} · paid {formatPaise(paid)}{isBooker ? " upfront" : ""}</small><strong className={due > 0 ? "payable" : "receivable"}>{due > 0 ? `Owes ${formatPaise(due)}` : "Settled"}</strong></div>; })}<SuggestedTransfers title="Court reimbursements" payments={courtSuggestions} playerName={playerName} /></section>
+            <section><div className="summary-section-heading"><h3>Match balances</h3><span>Separate from court expenses</span></div>{attendingPlayers.map((player) => { const stats = calculatePlayerStatistics(player.id, sessionMatches, [], []); const net = bettingBalances.get(player.id) ?? 0; return <div className="summary-balance-row" key={player.id}><span>{player.name}</span><small>To receive {formatPaise(stats.bettingWonPaise)} · To pay {formatPaise(stats.bettingLostPaise)}</small><strong className={net > 0 ? "receivable" : net < 0 ? "payable" : ""}>{net > 0 ? "To receive " : net < 0 ? "To pay " : "Settled "}{formatPaise(Math.abs(net))}</strong></div>; })}<SuggestedTransfers title="Suggested match payments" payments={bettingSuggestions} playerName={playerName} /></section>
+            <section><div className="summary-section-heading"><h3>Court expenses</h3><span>{formatPaise(session.courtCostPaise)} booked by {playerName(session.bookedByPlayerId)}</span></div>{session.playerIds.map((playerId) => { const share = courtShares[playerId] ?? 0; const isBooker = playerId === session.bookedByPlayerId; const paid = isBooker ? share : courtReceivedByPlayer.get(playerId) ?? 0; const due = isBooker ? 0 : Math.max(0, share - paid); return <div className="summary-balance-row" key={playerId}><span>{playerName(playerId)}</span><small>Share {formatPaise(share)} · paid {formatPaise(paid)}{isBooker ? " upfront" : ""}</small><strong className={due > 0 ? "payable" : "receivable"}>{due > 0 ? `To pay ${formatPaise(due)}` : "Settled"}</strong></div>; })}<SuggestedTransfers title="Court reimbursements" payments={courtSuggestions} playerName={playerName} /></section>
           </div>
           <div className="workflow-actions"><button className="button button-secondary" onClick={onBack} type="button"><ArrowLeft size={14} />All sessions</button></div>
         </section>
       ) : null}
+
+      {endConfirmationOpen && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setEndConfirmationOpen(false);
+          }}
+        >
+          <section aria-labelledby="end-session-title" aria-modal="true" className="modal" role="dialog">
+            <div className="modal-heading">
+              <div>
+                <h2 id="end-session-title">End this session?</h2>
+                <p>The session summary will open. You can still view match history.</p>
+              </div>
+            </div>
+            {error && <p className="form-error" role="alert">{error}</p>}
+            <div className="modal-actions">
+              <button className="button button-secondary" onClick={() => setEndConfirmationOpen(false)} type="button">Keep session open</button>
+              <button className="button button-primary" onClick={confirmEndSession} type="button"><Check size={15} />End session</button>
+            </div>
+          </section>
+        </div>
+      )}
 
       {error && session.workflowStep !== "match_setup" && session.workflowStep !== "result" && session.workflowStep !== "next_match" && <p className="form-error workflow-error" role="alert">{error}</p>}
     </div>
@@ -367,12 +408,12 @@ export default function SessionWorkflow({
 function SessionLiveOverview({ session, matches, playerName }: { session: BadmintonSession; matches: MatchRecord[]; playerName: (id: string) => string }) {
   const transactions = matches.flatMap((match) => calculateBettingTransactions(match));
   const balances = getBalances(transactions);
-  return <section className="session-live-overview"><div className="live-overview-heading"><div><h3>Session at a glance</h3><span>{session.startTime}–{session.endTime} · {session.playerIds.length} confirmed players · {matches.filter((match) => match.status !== "in_progress").length} matches played</span></div>{matches.some((match) => match.status === "in_progress") && <strong>Match {matches.find((match) => match.status === "in_progress")?.matchNumber} in progress</strong>}</div><div className="live-overview-columns"><div><h4>Confirmed players · betting balance</h4>{session.playerIds.map((id) => <div className="live-balance-row" key={id}><span>{playerName(id)}</span><strong className={(balances.get(id) ?? 0) > 0 ? "receivable" : (balances.get(id) ?? 0) < 0 ? "payable" : ""}>{(balances.get(id) ?? 0) > 0 ? "+" : ""}{formatPaise(balances.get(id) ?? 0)}</strong></div>)}</div><div><h4>Recent matches</h4>{matches.slice(-3).reverse().map((match) => <MatchSummary key={match.id} match={match} playerName={playerName} />)}</div></div><div className="live-betting-ledger"><h4>Session betting ledger</h4>{transactions.length === 0 ? <p>No betting transactions until a match has a winner.</p> : transactions.map((transaction) => <div className="live-balance-row" key={`${transaction.matchId}-${transaction.fromPlayerId}-${transaction.toPlayerId}`}><span>Match {matches.find((match) => match.id === transaction.matchId)?.matchNumber} · {playerName(transaction.fromPlayerId)} owes {playerName(transaction.toPlayerId)}</span><strong>{formatPaise(transaction.amountPaise)}</strong></div>)}</div></section>;
+  return <section className="session-live-overview"><div className="live-overview-heading"><div><h3>Session at a glance</h3><span>{session.startTime}–{session.endTime} · {session.playerIds.length} confirmed players · {matches.filter((match) => match.status !== "in_progress").length} matches played</span></div>{matches.some((match) => match.status === "in_progress") && <strong>Match {matches.find((match) => match.status === "in_progress")?.matchNumber} in progress</strong>}</div><div className="live-overview-columns"><div><h4>Confirmed players · match balance</h4>{session.playerIds.map((id) => <div className="live-balance-row" key={id}><span>{playerName(id)}</span><strong className={(balances.get(id) ?? 0) > 0 ? "receivable" : (balances.get(id) ?? 0) < 0 ? "payable" : ""}>{(balances.get(id) ?? 0) > 0 ? "+" : ""}{formatPaise(balances.get(id) ?? 0)}</strong></div>)}</div><div><h4>Recent matches</h4>{matches.slice(-3).reverse().map((match) => <MatchSummary key={match.id} match={match} playerName={playerName} />)}</div></div><div className="live-betting-ledger"><h4>Match payments</h4>{transactions.length === 0 ? <p>No payments are recorded until a match has a winner.</p> : transactions.map((transaction) => <div className="live-balance-row" key={`${transaction.matchId}-${transaction.fromPlayerId}-${transaction.toPlayerId}`}><span>Match {matches.find((match) => match.id === transaction.matchId)?.matchNumber} · <span className="transfer-copy">{playerName(transaction.fromPlayerId)} → {playerName(transaction.toPlayerId)}</span></span><strong>{formatPaise(transaction.amountPaise)}</strong></div>)}</div></section>;
 }
 
 function MatchSummary({ match, playerName }: { match: MatchRecord; playerName: (id: string) => string }) {
   const transactions = calculateBettingTransactions(match);
-  return <details className="workflow-match-summary"><summary><strong>Match {match.matchNumber}</strong><span>{match.status === "in_progress" ? "In progress" : match.status === "abandoned" ? "Abandoned" : `Team ${match.winningTeam} won`}</span></summary><div className="workflow-match-summary-body"><p>Team A: {match.teamAPlayerIds.map(playerName).join(" + ")}</p><p>Team B: {match.teamBPlayerIds.map(playerName).join(" + ")}</p>{match.bettingPairs.map((pair) => <p key={pair.id}>{playerName(pair.playerAId)} vs {playerName(pair.playerBId)} · {formatPaise(pair.amountPaise)}</p>)}{transactions.map((transaction) => <p className="transaction-detail" key={`${transaction.fromPlayerId}-${transaction.toPlayerId}`}>{playerName(transaction.fromPlayerId)} owes {playerName(transaction.toPlayerId)} {formatPaise(transaction.amountPaise)}</p>)}</div></details>;
+  return <details className="workflow-match-summary"><summary><strong>Match {match.matchNumber}</strong><span>{match.status === "in_progress" ? "In progress" : match.status === "abandoned" ? "Cancelled" : `Team ${match.winningTeam} won`}</span></summary><div className="workflow-match-summary-body"><p>Team A: {match.teamAPlayerIds.map(playerName).join(" + ")}</p><p>Team B: {match.teamBPlayerIds.map(playerName).join(" + ")}</p>{match.bettingPairs.map((pair) => <p key={pair.id}>{playerName(pair.playerAId)} vs {playerName(pair.playerBId)} · {formatPaise(pair.amountPaise)}</p>)}{transactions.map((transaction) => <p className="transaction-detail" key={`${transaction.fromPlayerId}-${transaction.toPlayerId}`}>{playerName(transaction.fromPlayerId)} → {playerName(transaction.toPlayerId)} · {formatPaise(transaction.amountPaise)}</p>)}</div></details>;
 }
 
 function SuggestedTransfers({
@@ -394,7 +435,7 @@ function SuggestedTransfers({
       {payments.map((payment) => (
         <div className="summary-transfer-row" key={`${payment.fromPlayerId}-${payment.toPlayerId}`}>
           <strong>{playerName(payment.fromPlayerId)}</strong>
-          <span>owes</span>
+          <span aria-label={`${playerName(payment.fromPlayerId)} pays ${playerName(payment.toPlayerId)}`} className="transfer-arrow" role="img"><ArrowRight aria-hidden="true" size={14} /></span>
           <strong>{playerName(payment.toPlayerId)}</strong>
           <b>{formatPaise(payment.amountPaise)}</b>
         </div>

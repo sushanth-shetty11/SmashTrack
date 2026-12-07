@@ -15,6 +15,7 @@ import {
   Settings2,
   ShieldAlert,
   Shuttlecock,
+  Trash2,
   Trophy,
   UsersRound,
   X,
@@ -28,6 +29,7 @@ import SettlementPage from "@/components/settlement-page";
 import SessionWorkflow from "@/components/session-workflow";
 import {
   formatPaise,
+  canDeleteSession,
   parseRupeesToPaise,
   sessionsSchema,
   splitCourtCost,
@@ -45,6 +47,7 @@ import {
   type BettingPayment,
 } from "@/lib/settlement";
 import { calculatePlayerStatistics, getLeaderboards } from "@/lib/statistics";
+import { skillDescriptions, skillNames } from "@/lib/player-skills";
 
 const playerSchema = z.object({
   name: z.string().trim().min(2, "Enter at least 2 characters.").max(40, "Name must be 40 characters or fewer."),
@@ -81,14 +84,6 @@ const primaryNavigation: { id: "dashboard" | "players" | "sessions" | "matches" 
   { id: "matches", label: "Matches", icon: ClipboardList },
   { id: "settlement", label: "Settlement", icon: BadgeIndianRupee },
 ];
-
-const skillNames: Record<number, string> = {
-  1: "Newbie",
-  2: "Manageable",
-  3: "Medium",
-  4: "Better player",
-  5: "Pro",
-};
 
 function initials(name: string) {
   return name
@@ -129,8 +124,11 @@ export default function SmashTrack() {
   const bettingPayments = useSyncExternalStore(bettingPaymentsStore.subscribe, bettingPaymentsStore.getSnapshot, bettingPaymentsStore.getServerSnapshot);
   const [isPlayerDialogOpen, setIsPlayerDialogOpen] = useState(false);
   const [editingPlayerId, setEditingPlayerId] = useState<string | null>(null);
+  const [playerPendingDeletion, setPlayerPendingDeletion] = useState<Player | null>(null);
+  const [playerDeleteBlocker, setPlayerDeleteBlocker] = useState("");
+  const [playerDeleteError, setPlayerDeleteError] = useState("");
   const [playerName, setPlayerName] = useState("");
-  const [skillRating, setSkillRating] = useState(3);
+  const [skillRating, setSkillRating] = useState(1);
   const [formError, setFormError] = useState("");
   const [storageError, setStorageError] = useState(false);
   const [search, setSearch] = useState("");
@@ -150,7 +148,7 @@ export default function SmashTrack() {
   function openAddPlayer() {
     setEditingPlayerId(null);
     setPlayerName("");
-    setSkillRating(3);
+    setSkillRating(1);
     setFormError("");
     setIsPlayerDialogOpen(true);
   }
@@ -193,13 +191,67 @@ export default function SmashTrack() {
     setIsPlayerDialogOpen(false);
   }
 
-  function togglePlayer(playerId: string) {
+  function requestDeletePlayer(player: Player) {
+    const activeMatch = matches.some((match) =>
+      match.status === "in_progress"
+      && [...match.teamAPlayerIds, ...match.teamBPlayerIds].includes(player.id));
+    const activeSession = sessions.find((session) =>
+      session.status === "active" && session.playerIds.includes(player.id));
+    const bookerSession = sessions.find((session) =>
+      session.status === "scheduled" && session.bookedByPlayerId === player.id);
+    const paidSession = sessions.find((session) =>
+      session.status === "scheduled"
+      && session.playerIds.includes(player.id)
+      && session.courtPayments.length > 0);
+
+    setPlayerPendingDeletion(player);
+    setPlayerDeleteError("");
+    setPlayerDeleteBlocker(activeMatch
+      ? "This player is in a live match. Finish the match before deleting them."
+      : activeSession
+        ? `End “${activeSession.name}” before deleting a player who is attending.`
+        : bookerSession
+          ? `Change the court booker for “${bookerSession.name}” before deleting this player.`
+          : paidSession
+            ? `“${paidSession.name}” has recorded court payments. Complete the session before deleting this player.`
+            : "");
+  }
+
+  function confirmDeletePlayer() {
+    if (!playerPendingDeletion || playerDeleteBlocker) return;
+    const nextSessions = sessionsSchema.safeParse(sessions.map((session) => {
+      if (session.status !== "scheduled" || session.bookedByPlayerId === playerPendingDeletion.id
+        || !session.playerIds.includes(playerPendingDeletion.id)) return session;
+      return {
+        ...session,
+        playerIds: session.playerIds.filter((playerId) => playerId !== playerPendingDeletion.id),
+        playersConfirmed: false,
+        workflowStep: "players" as const,
+        draftTeamAPlayerIds: [],
+        draftTeamBPlayerIds: [],
+        draftBettingPairs: [],
+      };
+    }));
+    if (!nextSessions.success) {
+      setPlayerDeleteError("Could not update upcoming sessions. Try again.");
+      return;
+    }
+
     try {
-      playersStore.update((current) => current.map((player) => player.id === playerId
-        ? { ...player, isActive: !player.isActive }
-        : player));
+      sessionsStore.update(() => nextSessions.data);
+      playersStore.update((current) => current.filter((player) => player.id !== playerPendingDeletion.id));
       setStorageError(false);
+      setPlayerPendingDeletion(null);
     } catch {
+      try {
+        sessionsStore.update(() => sessions);
+        playersStore.update(() => players);
+      } catch {
+        setPlayerDeleteError("Could not delete this player or restore the saved data. Check browser storage and refresh.");
+        setStorageError(true);
+        return;
+      }
+      setPlayerDeleteError("Could not delete this player. Check available browser storage and try again.");
       setStorageError(true);
     }
   }
@@ -229,6 +281,18 @@ export default function SmashTrack() {
       sessionsStore.update((current) => current.map((session) => session.id === sessionId
         ? { ...session, status }
         : session));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function deleteSession(sessionId: string) {
+    const session = sessions.find((item) => item.id === sessionId);
+    const matchCount = matches.filter((match) => match.sessionId === sessionId).length;
+    if (!session || !canDeleteSession(session, matchCount)) return false;
+    try {
+      sessionsStore.update((current) => current.filter((item) => item.id !== sessionId));
       return true;
     } catch {
       return false;
@@ -394,7 +458,19 @@ export default function SmashTrack() {
       <div className="workspace">
         <header className="mobile-header">
           <Brand onClick={() => navigate("dashboard")} />
-          <span className="mobile-local">Local mode</span>
+          <div className="mobile-header-actions">
+            <span className="mobile-local">Local mode</span>
+            <button
+              aria-current={section === "settings" ? "page" : undefined}
+              aria-label="Settings"
+              className="mobile-settings"
+              onClick={() => navigate("settings")}
+              title="Settings"
+              type="button"
+            >
+              <Settings2 size={18} />
+            </button>
+          </div>
         </header>
         <header className="topbar">
           <div className="crumbs"><button className="crumb-home" onClick={() => navigate("dashboard")} type="button">SmashTrack</button><ChevronRight size={13} /><strong>{sectionLabel}</strong></div>
@@ -408,7 +484,6 @@ export default function SmashTrack() {
           {section === "dashboard" && (
             <Dashboard
               activePlayerCount={activePlayers.length}
-              onAddPlayer={openAddPlayer}
               onCreateSession={() => navigate("sessions")}
               onNavigate={navigate}
               bettingPayments={bettingPayments}
@@ -423,10 +498,10 @@ export default function SmashTrack() {
               filteredPlayers={filteredPlayers}
               matches={matches}
               players={players}
-              onAddPlayer={openAddPlayer}
               onEditPlayer={openEditPlayer}
+              onRequestDeletePlayer={requestDeletePlayer}
+              onGoToSessions={() => navigate("sessions")}
               storageError={storageError}
-              onTogglePlayer={togglePlayer}
               bettingPayments={bettingPayments}
               sessions={sessions}
               search={search}
@@ -439,8 +514,9 @@ export default function SmashTrack() {
               matches={matches}
               onAddPlayer={openAddPlayer}
               onEditPlayer={openEditPlayer}
+              onRequestDeletePlayer={requestDeletePlayer}
               onEndSession={endSession}
-              onGoToPlayers={() => navigate("players")}
+              onDeleteSession={deleteSession}
               onRecordCourtPayment={recordCourtPayment}
               onResolveMatch={resolveSessionMatch}
               onSaveSession={saveSession}
@@ -501,7 +577,7 @@ export default function SmashTrack() {
             <div className="modal-heading">
               <div>
                 <h2 id="player-dialog-title">{editingPlayerId ? "Edit player" : "Add a player"}</h2>
-                <p>Keep the roster current. Skill ratings stay under organizer control.</p>
+                <p>Add someone to your roster and choose a skill level to help balance teams.</p>
               </div>
               <button aria-label="Close dialog" className="icon-button" onClick={() => setIsPlayerDialogOpen(false)} type="button">
                 <X size={17} />
@@ -516,18 +592,18 @@ export default function SmashTrack() {
                   id="player-name"
                   maxLength={40}
                   onChange={(event) => setPlayerName(event.target.value)}
-                  placeholder="e.g. Sushanth"
+                  placeholder="Type a name"
                   value={playerName}
                 />
               </div>
               <div className="field">
-                <label htmlFor="player-rating">Skill rating</label>
+                <label htmlFor="player-rating">Skill level</label>
                 <select id="player-rating" onChange={(event) => setSkillRating(Number(event.target.value))} value={skillRating}>
-                  {[5, 4, 3, 2, 1].map((rating) => (
+                  {[1, 2, 3, 4, 5].map((rating) => (
                     <option key={rating} value={rating}>{rating} · {skillNames[rating]}</option>
                   ))}
                 </select>
-                <span className="field-hint">Manually assigned. Match results never change this rating.</span>
+                <span className="field-hint">Choose a level that best describes their current play.</span>
               </div>
               {formError && <p className="form-error" role="alert">{formError}</p>}
               <div className="modal-actions">
@@ -540,13 +616,58 @@ export default function SmashTrack() {
           </section>
         </div>
       )}
+
+      {playerPendingDeletion && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setPlayerPendingDeletion(null);
+              setPlayerDeleteBlocker("");
+              setPlayerDeleteError("");
+            }
+          }}
+        >
+          <section aria-labelledby="delete-player-title" aria-modal="true" className="modal" role="dialog">
+            <div className="modal-heading">
+              <div>
+                <h2 id="delete-player-title">Delete {playerPendingDeletion.name}?</h2>
+                <p>Upcoming sessions will remove this player from attendance. Past match and payment history stays, but may show “Removed player”.</p>
+              </div>
+              <button
+                aria-label="Close dialog"
+                className="icon-button"
+                onClick={() => {
+                  setPlayerPendingDeletion(null);
+                  setPlayerDeleteBlocker("");
+                  setPlayerDeleteError("");
+                }}
+                type="button"
+              >
+                <X size={17} />
+              </button>
+            </div>
+            {playerDeleteBlocker && <p className="form-error" role="alert">{playerDeleteBlocker}</p>}
+            {playerDeleteError && <p className="form-error" role="alert">{playerDeleteError}</p>}
+            <div className="modal-actions">
+              <button className="button button-secondary" onClick={() => {
+                setPlayerPendingDeletion(null);
+                setPlayerDeleteBlocker("");
+                setPlayerDeleteError("");
+              }} type="button">Cancel</button>
+              <button className="button button-secondary delete-player-confirm" disabled={Boolean(playerDeleteBlocker)} onClick={confirmDeletePlayer} type="button">
+                <Trash2 size={15} />Delete player
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }
 
 function Dashboard({
   activePlayerCount,
-  onAddPlayer,
   onCreateSession,
   onNavigate,
   bettingPayments,
@@ -555,7 +676,6 @@ function Dashboard({
   sessions,
 }: {
   activePlayerCount: number;
-  onAddPlayer: () => void;
   onCreateSession: () => void;
   onNavigate: (section: Section) => void;
   bettingPayments: BettingPayment[];
@@ -605,7 +725,7 @@ function Dashboard({
           }, 0) + [...getBettingBalances(matches, bettingPayments).values()]
             .filter((balance) => balance < 0)
             .reduce((sum, balance) => sum + Math.abs(balance), 0),
-        )} detail="Court + betting" />
+        )} detail="Court + match payments" />
       </section>
 
       <div className="dashboard-lower">
@@ -620,8 +740,8 @@ function Dashboard({
             <div className="empty-state">
               <UsersRound size={18} />
               <strong>Your roster starts here</strong>
-              <p>Add the players in your group. Ratings help balance doubles teams later.</p>
-              <button className="button button-secondary" onClick={onAddPlayer} type="button">Add player</button>
+              <p>Create a session to add players and set up your first game.</p>
+              <button className="button button-secondary" onClick={onCreateSession} type="button">Open sessions</button>
             </div>
           ) : (
             <div className="roster-preview">
@@ -642,11 +762,6 @@ function Dashboard({
             <div><h2>Quick actions</h2><p>Keep the group moving</p></div>
           </div>
           <div className="quick-actions">
-            <button className="quick-action" onClick={onAddPlayer} type="button">
-              <span className="quick-icon"><CirclePlus size={17} /></span>
-              <span className="quick-title">Add a player<span className="quick-description">Grow the active roster</span></span>
-              <ArrowRight size={15} color="#89958d" />
-            </button>
             <button className="quick-action" onClick={onCreateSession} type="button">
               <span className="quick-icon"><CalendarDays size={17} /></span>
               <span className="quick-title">Create a session<span className="quick-description">Set the court and attendee list</span></span>
@@ -659,7 +774,7 @@ function Dashboard({
             </button>
             <button className="quick-action" onClick={() => onNavigate("settlement")} type="button">
               <span className="quick-icon"><BadgeIndianRupee size={17} /></span>
-              <span className="quick-title">Group balances<span className="quick-description">Court costs and match bets</span></span>
+              <span className="quick-title">Group balances<span className="quick-description">Court costs and match payments</span></span>
               <ArrowRight size={15} color="#89958d" />
             </button>
           </div>
@@ -698,9 +813,9 @@ function PlayersPage({
   players,
   bettingPayments,
   sessions,
-  onAddPlayer,
   onEditPlayer,
-  onTogglePlayer,
+  onRequestDeletePlayer,
+  onGoToSessions,
   storageError,
   search,
   setSearch,
@@ -711,9 +826,9 @@ function PlayersPage({
   players: Player[];
   bettingPayments: BettingPayment[];
   sessions: BadmintonSession[];
-  onAddPlayer: () => void;
   onEditPlayer: (player: Player) => void;
-  onTogglePlayer: (playerId: string) => void;
+  onRequestDeletePlayer: (player: Player) => void;
+  onGoToSessions: () => void;
   storageError: boolean;
   search: string;
   setSearch: (value: string) => void;
@@ -737,7 +852,6 @@ function PlayersPage({
           <h1>Players</h1>
           <p>{activePlayerCount} active player{activePlayerCount === 1 ? "" : "s"} in the roster.</p>
         </div>
-        <button className="button button-primary" onClick={onAddPlayer} type="button"><CirclePlus size={15} />Add player</button>
       </div>
 
       <div className="local-notice" role="status">
@@ -752,7 +866,6 @@ function PlayersPage({
           <Search size={16} />
           <input aria-label="Search players" onChange={(event) => setSearch(event.target.value)} placeholder="Search players" value={search} />
         </label>
-        <button className="button button-secondary" onClick={onAddPlayer} type="button"><CirclePlus size={15} />Add player</button>
       </div>
 
       <div className="player-table">
@@ -761,8 +874,8 @@ function PlayersPage({
           <div className="empty-table">
             {search ? <Search size={20} /> : <UserRoundPlusIcon />}
             <strong>{search ? "No players match that search" : "No players added yet"}</strong>
-            <p>{search ? "Try a different name." : "Add the people in your group to start building the roster."}</p>
-            {!search && <button className="button button-primary" onClick={onAddPlayer} type="button"><CirclePlus size={15} />Add first player</button>}
+            <p>{search ? "Try a different name." : "Players are added while creating or setting up a session."}</p>
+            {!search && <button className="button button-primary" onClick={onGoToSessions} type="button">Open sessions<ArrowRight size={14} /></button>}
           </div>
         ) : filteredPlayers.map((player) => (
           <div className={`player-row${player.isActive ? "" : " inactive-row"}`} key={player.id}>
@@ -774,15 +887,15 @@ function PlayersPage({
             <div className="player-status-cell"><span className={`status-label${player.isActive ? "" : " inactive"}`}>{player.isActive ? "Active" : "Inactive"}</span></div>
             <div className="player-actions">
               <button aria-label={`Edit ${player.name}`} className="icon-button" onClick={() => onEditPlayer(player)} title="Edit player" type="button"><Pencil size={15} /></button>
-              <button className="text-action" onClick={() => onTogglePlayer(player.id)} type="button">{player.isActive ? "Deactivate" : "Reactivate"}</button>
+              <button aria-label={`Delete ${player.name}`} className="icon-button delete-player-button" onClick={() => onRequestDeletePlayer(player)} title="Delete player" type="button"><Trash2 size={15} /></button>
             </div>
           </div>
         ))}
       </div>
 
       <div className="skill-guide" aria-label="Skill rating guide">
-        {[5, 4, 3, 2, 1].map((rating) => (
-          <div className="skill-guide-item" key={rating}><strong>{rating} · {skillNames[rating]}</strong><span>{rating === 5 ? "Pro" : rating === 4 ? "Better player" : rating === 3 ? "Medium" : rating === 2 ? "Manageable" : "Newbie"}</span></div>
+        {[1, 2, 3, 4, 5].map((rating) => (
+          <div className="skill-guide-item" key={rating}><strong>{rating} · {skillNames[rating]}</strong><span>{skillDescriptions[rating]}</span></div>
         ))}
       </div>
       {detailPlayer && detailStats && (
@@ -799,7 +912,7 @@ function PlayersPage({
               <div><span>Win rate</span><strong>{detailStats.winPercentage.toFixed(0)}%</strong></div>
             </div>
             <div className="player-detail-balances">
-              <div><span>Betting net</span><strong className={detailStats.netBettingPaise >= 0 ? "receivable" : "payable"}>{formatPaise(detailStats.netBettingPaise)}</strong><small>{detailStats.netBettingPaise > 0 ? "To receive" : detailStats.netBettingPaise < 0 ? "To pay" : "Settled"}</small></div>
+              <div><span>Match balance</span><strong className={detailStats.netBettingPaise >= 0 ? "receivable" : "payable"}>{formatPaise(detailStats.netBettingPaise)}</strong><small>{detailStats.netBettingPaise > 0 ? "To receive" : detailStats.netBettingPaise < 0 ? "To pay" : "Settled"}</small></div>
               <div><span>Court balance</span><strong className={detailStats.courtBalancePaise >= 0 ? "receivable" : "payable"}>{formatPaise(Math.abs(detailStats.courtBalancePaise))}</strong><small>{detailStats.courtBalancePaise > 0 ? "To receive" : detailStats.courtBalancePaise < 0 ? "To pay" : "Settled"}</small></div>
             </div>
             <div className="player-detail-history">
@@ -842,9 +955,10 @@ function SessionsPage({
   activePlayers,
   matches,
   onAddPlayer,
+  onDeleteSession,
   onEditPlayer,
+  onRequestDeletePlayer,
   onEndSession,
-  onGoToPlayers,
   onRecordCourtPayment,
   onResolveMatch,
   onSaveSession,
@@ -856,9 +970,10 @@ function SessionsPage({
   activePlayers: Player[];
   matches: MatchRecord[];
   onAddPlayer: () => void;
+  onDeleteSession: (sessionId: string) => boolean;
   onEditPlayer: (player: Player) => void;
+  onRequestDeletePlayer: (player: Player) => void;
   onEndSession: (sessionId: string) => boolean;
-  onGoToPlayers: () => void;
   onRecordCourtPayment: (sessionId: string, fromPlayerId: string, amountPaise: number) => boolean;
   onResolveMatch: (sessionId: string, match: MatchRecord) => boolean;
   onSaveSession: (session: BadmintonSession) => boolean;
@@ -970,6 +1085,17 @@ function SessionsPage({
     if (!onUpdateStatus(session.id, status)) setError("The session status could not be saved.");
   }
 
+  function requestDeleteSession(session: BadmintonSession) {
+    const relatedMatchCount = matches.filter((match) => match.sessionId === session.id).length;
+    if (!canDeleteSession(session, relatedMatchCount)) {
+      setError("Sessions with matches or recorded payments are kept as financial history.");
+      return;
+    }
+    if (!window.confirm(`Permanently delete “${session.name}”? This cannot be undone.`)) return;
+    if (!onDeleteSession(session.id)) setError("The session could not be deleted.");
+    else setError("");
+  }
+
   function openPayment(sessionId: string, playerId: string, duePaise: number) {
     setPaymentTarget({ sessionId, playerId, duePaise });
     setPaymentAmount(amountToInput(duePaise));
@@ -1002,6 +1128,7 @@ function SessionsPage({
       onAddPlayer={onAddPlayer}
       onBack={() => setSelectedSessionId(null)}
       onEditPlayer={onEditPlayer}
+      onRequestDeletePlayer={onRequestDeletePlayer}
       onEndSession={onEndSession}
       onResolveMatch={onResolveMatch}
       onStartMatch={onStartMatch}
@@ -1014,7 +1141,7 @@ function SessionsPage({
   return (
     <>
       <div className="page-heading">
-        <div><p className="eyebrow">COURT BOOKINGS & ATTENDANCE</p><h1>Sessions</h1><p>Set the court, invite the group, split the cost.</p></div>
+        <div><p className="eyebrow">COURT BOOKINGS & ATTENDANCE</p><h1>Sessions</h1><p>Set the court, invite the group, split the cost. History with matches or payments is preserved.</p></div>
         <button className="button button-primary" disabled={activePlayers.length === 0} onClick={openCreate} type="button"><CirclePlus size={15} />New session</button>
       </div>
 
@@ -1025,9 +1152,9 @@ function SessionsPage({
 
       {activePlayers.length === 0 && (
         <div className="empty-state session-empty">
-          <UsersRound size={19} /><strong>Add players before creating a session</strong>
-          <p>Only active roster members can attend and share court expenses.</p>
-          <button className="button button-secondary" onClick={onGoToPlayers} type="button">Open player roster<ArrowRight size={14} /></button>
+        <UsersRound size={19} /><strong>Start by adding your first player</strong>
+        <p>Add players here, then create a session and choose who is attending.</p>
+        <button className="button button-primary" onClick={onAddPlayer} type="button"><CirclePlus size={15} />Add first player</button>
         </div>
       )}
 
@@ -1065,7 +1192,7 @@ function SessionsPage({
               <div className="session-metrics">
                 <div><span>Court cost</span><strong>{formatPaise(session.courtCostPaise)}</strong></div>
                 <div><span>Attending</span><strong>{session.playerIds.length} players</strong></div>
-                <div><span>Default bet</span><strong>{formatPaise(session.defaultBetPaise)}</strong></div>
+                <div><span>Default match amount</span><strong>{formatPaise(session.defaultBetPaise)}</strong></div>
                 <div><span>Paid by</span><strong>{booker?.name ?? "Unknown player"}</strong></div>
               </div>
 
@@ -1105,7 +1232,8 @@ function SessionsPage({
                 <span>{session.playerIds.length} attending · {session.status === "scheduled" ? "Not started" : session.status === "active" ? "Changes locked" : "Session closed"}</span>
                 <div>
                   {session.status === "scheduled" && <button className="text-action" onClick={() => changeStatus(session, "cancelled")} type="button">Cancel session</button>}
-                    {session.status !== "cancelled" && <button className="button button-primary" onClick={() => setSelectedSessionId(session.id)} type="button">{session.status === "completed" ? "View summary" : session.status === "active" ? "Open live session" : "Continue setup"}<ArrowRight size={14} /></button>}
+                  {canDeleteSession(session, matches.filter((match) => match.sessionId === session.id).length) && <button aria-label={`Delete ${session.name}`} className="icon-button delete-session-button" onClick={() => requestDeleteSession(session)} title="Delete session" type="button"><Trash2 size={15} /></button>}
+                  {session.status !== "cancelled" && <button className="button button-primary" onClick={() => setSelectedSessionId(session.id)} type="button">{session.status === "completed" ? "View summary" : session.status === "active" ? "Open live session" : "Continue setup"}<ArrowRight size={14} /></button>}
                 </div>
               </div>
             </article>
@@ -1117,7 +1245,7 @@ function SessionsPage({
         <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDialogOpen(false); }}>
           <section aria-labelledby="session-dialog-title" aria-modal="true" className="modal session-modal" role="dialog">
             <div className="modal-heading">
-              <div><h2 id="session-dialog-title">{editingSession ? "Edit session" : "Create a session"}</h2><p>Set the court booking and default bet. Attendees are selected next.</p></div>
+              <div><h2 id="session-dialog-title">{editingSession ? "Edit session" : "Create a session"}</h2><p>Set the court booking and default match amount. Choose attendees next.</p></div>
               <button aria-label="Close dialog" className="icon-button" onClick={() => setDialogOpen(false)} type="button"><X size={17} /></button>
             </div>
             <form onSubmit={saveSession}>
@@ -1131,7 +1259,7 @@ function SessionsPage({
                 <div className="field"><label htmlFor="session-start">Starts</label><input id="session-start" onChange={(event) => updateDraft("startTime", event.target.value)} required type="time" value={draft.startTime} /></div>
                 <div className="field"><label htmlFor="session-end">Ends</label><input id="session-end" onChange={(event) => updateDraft("endTime", event.target.value)} required type="time" value={draft.endTime} /></div>
                 <div className="field"><label htmlFor="court-cost">Court cost (₹)</label><input id="court-cost" inputMode="decimal" onChange={(event) => updateDraft("courtCost", event.target.value)} placeholder="600" value={draft.courtCost} /></div>
-                <div className="field"><label htmlFor="default-bet">Default bet (₹)</label><input id="default-bet" inputMode="decimal" onChange={(event) => updateDraft("defaultBet", event.target.value)} placeholder="50" value={draft.defaultBet} /><span className="field-hint">Per individual betting pair.</span></div>
+                <div className="field"><label htmlFor="default-match-amount">Default match amount (₹)</label><input id="default-match-amount" inputMode="decimal" onChange={(event) => updateDraft("defaultBet", event.target.value)} placeholder="50" value={draft.defaultBet} /><span className="field-hint">Per player pairing.</span></div>
               </div>
               <p className="session-create-next-step">Attending players will be selected and confirmed after this booking is created.</p>
               {error && <p className="form-error" role="alert">{error}</p>}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseRupeesToPaise, sessionSchema, splitCourtCost } from "./finance";
+import { canDeleteSession, parseRupeesToPaise, sessionSchema, splitCourtCost } from "./finance";
 
 test("splits ₹600 equally across six attending players", () => {
   const players = ["a", "b", "c", "d", "e", "f"];
@@ -53,4 +53,37 @@ test("legacy sessions receive workflow defaults without losing attendance", () =
   assert.equal(session.playersConfirmed, false);
   assert.equal(session.workflowStep, "players");
   assert.deepEqual(session.draftTeamAPlayerIds, []);
+});
+
+test("only scheduled or cancelled sessions without match/payment history can be deleted", () => {
+  const session = sessionSchema.parse({
+    id: "00000000-0000-4000-8000-000000000011",
+    name: "Sunday Badminton",
+    sessionDate: "2026-12-06",
+    startTime: "10:00",
+    endTime: "12:00",
+    courtCostPaise: 60_000,
+    bookedByPlayerId: "00000000-0000-4000-8000-000000000012",
+    defaultBetPaise: 5_000,
+    status: "scheduled",
+    playerIds: ["00000000-0000-4000-8000-000000000012"],
+    courtPayments: [],
+    createdAt: "2026-12-06T09:00:00.000Z",
+  });
+
+  assert.equal(canDeleteSession(session, 0), true);
+  assert.equal(canDeleteSession({ ...session, status: "cancelled" }, 0), true);
+  assert.equal(canDeleteSession({ ...session, status: "active" }, 0), false);
+  assert.equal(canDeleteSession({ ...session, status: "completed" }, 0), false);
+  assert.equal(canDeleteSession(session, 1), false);
+  assert.equal(canDeleteSession({
+    ...session,
+    courtPayments: [{
+      id: "00000000-0000-4000-8000-000000000013",
+      fromPlayerId: "00000000-0000-4000-8000-000000000014",
+      toPlayerId: session.bookedByPlayerId,
+      amountPaise: 1,
+      createdAt: "2026-12-06T09:00:00.000Z",
+    }],
+  }, 0), false);
 });

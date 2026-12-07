@@ -957,6 +957,279 @@ select:focus-visible {
   width: 100%;
 }
 
+.player-picker {
+  min-width: 0;
+  position: relative;
+  width: 100%;
+}
+
+.player-picker-trigger {
+  align-items: center;
+  background: #fff;
+  border: 1px solid #d9e2da;
+  border-radius: 5px;
+  color: var(--foreground);
+  cursor: pointer;
+  display: flex;
+  font: inherit;
+  height: 40px;
+  justify-content: space-between;
+  min-height: 40px;
+  overflow: hidden;
+  padding: 0 11px;
+  text-align: left;
+  width: 100%;
+}
+
+.player-picker-trigger > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.player-picker-trigger > svg {
+  color: #748078;
+  flex: 0 0 auto;
+  margin-left: 8px;
+}
+
+.player-picker-menu {
+  background: #fff;
+  border: 1px solid #d9e2da;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(27, 44, 34, 0.18);
+  display: grid;
+  gap: 2px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  position: fixed;
+  z-index: 1000;
+}
+
+.player-picker-option {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  color: #38463c;
+  cursor: pointer;
+  display: flex;
+  font-size: 13px;
+  justify-content: space-between;
+  min-height: 38px;
+  outline: 0;
+  padding: 8px 10px;
+  text-align: left;
+  width: 100%;
+}
+
+.player-picker-option > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.player-picker-option:hover,
+.player-picker-option:focus-visible,
+.player-picker-option[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+}
+
+.player-picker-option[aria-selected="true"] {
+  font-weight: 650;
+}
+
+.player-picker-option > svg {
+  flex: 0 0 auto;
+  margin-left: 10px;
+}
+
+.session-date-picker {
+  min-width: 0;
+  width: 100%;
+}
+
+.session-date-trigger {
+  align-items: center;
+  background: #fff;
+  border: 1px solid #d9e2da;
+  border-radius: 5px;
+  color: var(--foreground);
+  cursor: pointer;
+  display: flex;
+  font: inherit;
+  gap: 9px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 11px;
+  text-align: left;
+  width: 100%;
+}
+
+.session-date-trigger > svg:first-child {
+  color: var(--accent);
+  flex: 0 0 auto;
+}
+
+.session-date-trigger > span {
+  flex: 1;
+}
+
+.session-date-trigger > svg:last-child {
+  color: #748078;
+  flex: 0 0 auto;
+}
+
+.session-date-popover {
+  background: #fff;
+  border: 1px solid #d9e2da;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(27, 44, 34, 0.18);
+  display: grid;
+  gap: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px;
+  position: fixed;
+  z-index: 1000;
+}
+
+.session-date-heading {
+  align-items: center;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 36px;
+}
+
+.session-date-heading h3 {
+  font-size: 13px;
+  font-weight: 650;
+  margin: 0;
+  text-align: center;
+}
+
+.session-date-nav {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  color: #526057;
+  cursor: pointer;
+  display: flex;
+  height: 34px;
+  justify-content: center;
+  min-height: 34px;
+  width: 36px;
+}
+
+.session-date-nav:hover,
+.session-date-nav:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+}
+
+.session-date-weekdays,
+.session-date-grid {
+  display: grid;
+  gap: 3px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.session-date-weekdays span {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 4px 0;
+  text-align: center;
+}
+
+.session-date-day {
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  color: #354139;
+  cursor: pointer;
+  font: inherit;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+}
+
+.session-date-day:hover,
+.session-date-day:focus-visible {
+  background: #edf5ef;
+}
+
+.session-date-day.outside-month {
+  color: #a4aea7;
+}
+
+.session-date-day[aria-current="date"] {
+  box-shadow: inset 0 0 0 1px #8fc5a3;
+}
+
+.session-date-day.selected {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 650;
+}
+
+.session-date-footer {
+  align-items: center;
+  border-top: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+  padding-top: 8px;
+}
+
+.session-date-today,
+.session-date-done {
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  color: var(--accent-dark);
+  cursor: pointer;
+  font-size: 12px;
+  min-height: 34px;
+  padding: 0 8px;
+}
+
+.session-date-today {
+  font-weight: 600;
+}
+
+.session-time-picker {
+  align-items: center;
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr) 8px minmax(0, 1fr) minmax(0, 1.15fr);
+  width: 100%;
+}
+
+.session-time-picker .player-picker-trigger {
+  justify-content: center;
+  padding: 0 6px;
+}
+
+.session-time-picker .player-picker-trigger > svg {
+  margin-left: 5px;
+}
+
+.session-time-separator {
+  color: #526057;
+  font-size: 15px;
+  font-weight: 650;
+  text-align: center;
+}
+
+.time-picker-period .player-picker-trigger {
+  color: var(--accent-dark);
+  font-weight: 650;
+}
+
 .field-hint {
   color: var(--muted);
   font-size: 10px;
@@ -1495,17 +1768,18 @@ select:focus-visible {
   width: 26px;
 }
 
-.team-player-select select {
-  appearance: none;
+.team-player-select .player-picker {
+  flex: 1;
+}
+
+.team-player-select .player-picker-trigger {
   background: transparent;
   border: 0;
   color: #38463c;
-  flex: 1;
   font-size: 10px;
-  min-width: 0;
-  outline: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 3px;
 }
 
 .team-placeholder {
@@ -2551,6 +2825,10 @@ select:focus-visible {
     font-weight: 650;
   }
 
+  .session-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .session-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     row-gap: 13px;
@@ -2620,7 +2898,7 @@ select:focus-visible {
     padding: 4px;
   }
 
-  .team-player-select select {
+  .team-player-select .player-picker-trigger {
     font-size: 9px;
   }
 
@@ -3317,7 +3595,7 @@ select:focus-visible {
   padding: 13px;
 }
 
-.workflow-teams-board .team-player-select select {
+.workflow-teams-board .team-player-select .player-picker-trigger {
   font-size: 11px;
 }
 
@@ -3421,14 +3699,14 @@ select:focus-visible {
   border-bottom: 0;
 }
 
-.workflow-pairing-row select {
+.workflow-pairing-picker .player-picker-trigger {
   background: #fff;
   border: 1px solid #e3eae4;
   border-radius: 4px;
   color: #3e4d43;
   font-size: 10px;
   height: 33px;
-  min-width: 0;
+  min-height: 33px;
   padding: 0 6px;
 }
 
@@ -3872,7 +4150,7 @@ select:focus-visible {
     padding: 4px;
   }
 
-  .workflow-teams-board .team-player-select select {
+  .workflow-teams-board .team-player-select .player-picker-trigger {
     font-size: 9px;
   }
 
@@ -3902,9 +4180,17 @@ select:focus-visible {
     grid-template-columns: 20px minmax(0, 1fr) 15px minmax(0, 1fr) 45px;
   }
 
-  .workflow-pairing-row select {
-    font-size: 9px;
-    padding: 0 3px;
+  .workflow-pairing-picker .player-picker-trigger {
+    font-size: 13px;
+    height: 42px;
+    min-height: 42px;
+    padding: 0 6px;
+  }
+
+  .team-player-select .player-picker-trigger {
+    font-size: 13px;
+    height: 42px;
+    min-height: 42px;
   }
 
   .workflow-pairing-row > strong {
@@ -4125,12 +4411,26 @@ select:focus-visible {
 
   .field input,
   .field select,
+  .field .player-picker-trigger,
+  .field .session-date-trigger,
+  .session-time-picker .player-picker-trigger,
   .history-filter-row input,
   .history-filter-row select,
-  .team-player-select select,
-  .workflow-pairing-row select {
+  .team-player-select .player-picker-trigger,
+  .workflow-pairing-picker .player-picker-trigger {
     height: 46px;
     font-size: 16px;
+  }
+
+  .session-date-day {
+    font-size: 14px;
+    height: 38px;
+    min-height: 38px;
+  }
+
+  .session-date-nav {
+    height: 40px;
+    min-height: 40px;
   }
 
   .modal-backdrop {
@@ -4252,7 +4552,7 @@ select:focus-visible {
     padding: 12px;
   }
 
-  .workflow-teams-board .team-player-select select {
+  .workflow-teams-board .team-player-select .player-picker-trigger {
     font-size: 16px;
   }
 

@@ -25,6 +25,9 @@ import { z } from "zod";
 import { useMemo, useState, useSyncExternalStore, type FormEvent } from "react";
 import { createLocalStore } from "@/lib/local-store";
 import MatchesPage from "@/components/matches-page";
+import PlayerSelect from "@/components/player-select";
+import SessionDatePicker from "@/components/session-date-picker";
+import SessionTimePicker from "@/components/session-time-picker";
 import SettlementPage from "@/components/settlement-page";
 import SessionWorkflow from "@/components/session-workflow";
 import {
@@ -132,6 +135,13 @@ export default function SmashTrack() {
   const [formError, setFormError] = useState("");
   const [storageError, setStorageError] = useState(false);
   const [search, setSearch] = useState("");
+  const [sessionEditorOpen, setSessionEditorOpen] = useState(false);
+  const [sessionEditorStep, setSessionEditorStep] = useState<"booker" | "details">("booker");
+  const [sessionEditingRecord, setSessionEditingRecord] = useState<BadmintonSession | null>(null);
+  const [sessionEditorDraft, setSessionEditorDraft] = useState<SessionDraft | null>(null);
+  const [sessionEditorError, setSessionEditorError] = useState("");
+  const [sessionBookerName, setSessionBookerName] = useState("");
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
 
   const activePlayers = useMemo(() => players.filter((player) => player.isActive), [players]);
   const filteredPlayers = useMemo(() => {
@@ -259,6 +269,131 @@ export default function SmashTrack() {
   function navigate(nextSection: Section) {
     setSection(nextSection);
     setSearch("");
+    setSelectedSessionId(null);
+  }
+
+  function openSessionCreate() {
+    setSessionEditingRecord(null);
+    setSessionEditorDraft(null);
+    setSessionEditorError("");
+    setSessionBookerName("");
+    setSessionEditorStep("booker");
+    setSessionEditorOpen(true);
+  }
+
+  function openSessionEdit(session: BadmintonSession) {
+    setSessionEditingRecord(session);
+    setSessionEditorDraft(sessionToDraft(session));
+    setSessionEditorError("");
+    setSessionEditorStep("details");
+    setSessionEditorOpen(true);
+  }
+
+  function closeSessionEditor() {
+    setSessionEditorOpen(false);
+    setSessionEditingRecord(null);
+    setSessionEditorDraft(null);
+    setSessionEditorError("");
+  }
+
+  function updateSessionDraft<Key extends keyof SessionDraft>(key: Key, value: SessionDraft[Key]) {
+    setSessionEditorDraft((current) => current ? { ...current, [key]: value } : current);
+  }
+
+  function continueWithSessionBooker(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const result = playerSchema.safeParse({ name: sessionBookerName, skillRating: 1 });
+    if (!result.success) {
+      setSessionEditorError(result.error.issues[0]?.message ?? "Enter the court booker’s name.");
+      return;
+    }
+
+    const normalizedName = result.data.name.toLocaleLowerCase();
+    const existingPlayer = playersStore.getSnapshot().find((player) =>
+      player.name.trim().toLocaleLowerCase() === normalizedName);
+    const booker: Player = existingPlayer
+      ? { ...existingPlayer, isActive: true }
+      : {
+        id: crypto.randomUUID(),
+        name: result.data.name,
+        skillRating: 1,
+        isActive: true,
+        createdAt: new Date().toISOString(),
+      };
+
+    try {
+      if (existingPlayer && !existingPlayer.isActive) {
+        playersStore.update((current) => current.map((player) =>
+          player.id === existingPlayer.id ? booker : player));
+      } else if (!existingPlayer) {
+        playersStore.update((current) => [...current, booker]);
+      }
+      setStorageError(false);
+    } catch {
+      setSessionEditorError("Could not save the court booker. Check browser storage and try again.");
+      setStorageError(true);
+      return;
+    }
+
+    setSessionEditorDraft(createSessionDraft(booker.id));
+    setSessionEditorStep("details");
+    setSessionEditorError("");
+  }
+
+  function saveSessionEditor(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!sessionEditorDraft) return;
+    const draft = sessionEditorDraft;
+    const editingSession = sessionEditingRecord;
+    const courtCostPaise = parseRupeesToPaise(draft.courtCost);
+    const defaultBetPaise = parseRupeesToPaise(draft.defaultBet);
+    if (courtCostPaise === null || defaultBetPaise === null) {
+      setSessionEditorError("Enter valid amounts with up to two decimal places.");
+      return;
+    }
+    if (draft.endTime <= draft.startTime) {
+      setSessionEditorError("End time must be later than start time.");
+      return;
+    }
+    if (draft.playerIds.length === 0 || !draft.playerIds.includes(draft.bookedByPlayerId)) {
+      setSessionEditorError("Select at least one attending player, including the court booker.");
+      return;
+    }
+    if (editingSession?.courtPayments.length) {
+      const attendeesChanged = [...draft.playerIds].sort().join() !== [...editingSession.playerIds].sort().join();
+      if (attendeesChanged || courtCostPaise !== editingSession.courtCostPaise || draft.bookedByPlayerId !== editingSession.bookedByPlayerId) {
+        setSessionEditorError("Attendance, court cost, and booker cannot change after payments are recorded.");
+        return;
+      }
+    }
+
+    const nextSession: BadmintonSession = {
+      id: editingSession?.id ?? crypto.randomUUID(),
+      name: draft.name.trim() || "Badminton session",
+      sessionDate: draft.sessionDate,
+      startTime: draft.startTime,
+      endTime: draft.endTime,
+      courtCostPaise,
+      bookedByPlayerId: draft.bookedByPlayerId,
+      defaultBetPaise,
+      status: editingSession?.status ?? "scheduled",
+      playerIds: draft.playerIds,
+      playersConfirmed: editingSession?.playersConfirmed ?? false,
+      workflowStep: editingSession?.workflowStep ?? "players",
+      draftTeamAPlayerIds: editingSession?.draftTeamAPlayerIds ?? [],
+      draftTeamBPlayerIds: editingSession?.draftTeamBPlayerIds ?? [],
+      draftBettingPairs: editingSession?.draftBettingPairs ?? [],
+      courtPayments: editingSession?.courtPayments ?? [],
+      createdAt: editingSession?.createdAt ?? new Date().toISOString(),
+    };
+    if (!saveSession(nextSession)) {
+      setSessionEditorError("The session could not be saved. Check the details and available browser storage.");
+      return;
+    }
+
+    closeSessionEditor();
+    setSelectedSessionId(nextSession.id);
+    setSection("sessions");
   }
 
   function saveSession(session: BadmintonSession) {
@@ -484,7 +619,7 @@ export default function SmashTrack() {
           {section === "dashboard" && (
             <Dashboard
               activePlayerCount={activePlayers.length}
-              onCreateSession={() => navigate("sessions")}
+              onCreateSession={openSessionCreate}
               onNavigate={navigate}
               bettingPayments={bettingPayments}
               matches={matches}
@@ -513,7 +648,10 @@ export default function SmashTrack() {
               activePlayers={activePlayers}
               matches={matches}
               onAddPlayer={openAddPlayer}
+              onCreateSession={openSessionCreate}
               onEditPlayer={openEditPlayer}
+              onEditSession={openSessionEdit}
+              onSelectSession={setSelectedSessionId}
               onRequestDeletePlayer={requestDeletePlayer}
               onEndSession={endSession}
               onDeleteSession={deleteSession}
@@ -523,6 +661,7 @@ export default function SmashTrack() {
               onStartMatch={startSessionMatch}
               onUpdateStatus={updateSessionStatus}
               players={players}
+              selectedSessionId={selectedSessionId}
               sessions={sessions}
             />
           )}
@@ -613,6 +752,111 @@ export default function SmashTrack() {
                 </button>
               </div>
             </form>
+          </section>
+        </div>
+      )}
+
+      {sessionEditorOpen && (
+        <div className="modal-backdrop" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) closeSessionEditor();
+        }}>
+          <section aria-labelledby="session-dialog-title" aria-modal="true" className="modal session-modal" role="dialog">
+            {sessionEditorStep === "booker" ? (
+              <>
+                <div className="modal-heading">
+                  <div>
+                    <p className="eyebrow">STEP 1 OF 2 · COURT BOOKING</p>
+                    <h2 id="session-dialog-title">Who booked the court?</h2>
+                    <p>If they’re new, we’ll add them to your player list.</p>
+                  </div>
+                  <button aria-label="Close dialog" className="icon-button" onClick={closeSessionEditor} type="button"><X size={17} /></button>
+                </div>
+                <form onSubmit={continueWithSessionBooker}>
+                  <div className="field">
+                    <label htmlFor="session-booker-name">Court booked by</label>
+                    <input
+                      autoComplete="name"
+                      autoFocus
+                      id="session-booker-name"
+                      maxLength={40}
+                      onChange={(event) => setSessionBookerName(event.target.value)}
+                      placeholder="Enter the booker’s name"
+                      value={sessionBookerName}
+                    />
+                    <span className="field-hint">We’ll reuse an existing player with the same name.</span>
+                  </div>
+                  {sessionEditorError && <p className="form-error" role="alert">{sessionEditorError}</p>}
+                  <div className="modal-actions">
+                    <button className="button button-secondary" onClick={closeSessionEditor} type="button">Cancel</button>
+                    <button className="button button-primary" type="submit"><ArrowRight size={15} />Continue</button>
+                  </div>
+                </form>
+              </>
+            ) : sessionEditorDraft && (
+              <>
+                <div className="modal-heading">
+                  <div>
+                    <p className="eyebrow">STEP 2 OF 2 · SESSION DETAILS</p>
+                    <h2 id="session-dialog-title">{sessionEditingRecord ? "Edit session" : "Create a session"}</h2>
+                    <p>Set the date, time, court cost, and default match amount.</p>
+                  </div>
+                  <button aria-label="Close dialog" className="icon-button" onClick={closeSessionEditor} type="button"><X size={17} /></button>
+                </div>
+                <form onSubmit={saveSessionEditor}>
+                  <div className="field">
+                    <label htmlFor="session-name">Session name <span className="field-hint">Optional</span></label>
+                    <input id="session-name" maxLength={80} onChange={(event) => updateSessionDraft("name", event.target.value)} placeholder="Sunday Badminton" value={sessionEditorDraft.name} />
+                  </div>
+                  <div className="session-form-grid">
+                    <div className="field">
+                      <label htmlFor="session-date">Date</label>
+                      <SessionDatePicker id="session-date" onChange={(date) => updateSessionDraft("sessionDate", date)} value={sessionEditorDraft.sessionDate} />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="session-booker">Court booked by</label>
+                      <PlayerSelect
+                        ariaLabel="Court booked by"
+                        id="session-booker"
+                        onChange={(bookedByPlayerId) => {
+                        setSessionEditorDraft((current) => current ? {
+                          ...current,
+                          bookedByPlayerId,
+                          playerIds: sessionEditingRecord
+                            ? (current.playerIds.includes(bookedByPlayerId) ? current.playerIds : [...current.playerIds, bookedByPlayerId])
+                            : [bookedByPlayerId],
+                        } : current);
+                        }}
+                        options={activePlayers.map((player) => ({ value: player.id, label: player.name }))}
+                        value={sessionEditorDraft.bookedByPlayerId}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="session-start">Starts</label>
+                      <SessionTimePicker id="session-start" label="Starts" onChange={(time) => updateSessionDraft("startTime", time)} value={sessionEditorDraft.startTime} />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="session-end">Ends</label>
+                      <SessionTimePicker id="session-end" label="Ends" onChange={(time) => updateSessionDraft("endTime", time)} value={sessionEditorDraft.endTime} />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="court-cost">Court cost (₹)</label>
+                      <input id="court-cost" inputMode="decimal" onChange={(event) => updateSessionDraft("courtCost", event.target.value)} placeholder="600" value={sessionEditorDraft.courtCost} />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="default-match-amount">Default match amount (₹)</label>
+                      <input id="default-match-amount" inputMode="decimal" onChange={(event) => updateSessionDraft("defaultBet", event.target.value)} placeholder="50" value={sessionEditorDraft.defaultBet} />
+                      <span className="field-hint">Per player pairing.</span>
+                    </div>
+                  </div>
+                  {!sessionEditingRecord && <p className="session-create-next-step">Attending players will be selected and confirmed after this booking is created.</p>}
+                  {sessionEditorError && <p className="form-error" role="alert">{sessionEditorError}</p>}
+                  <div className="modal-actions">
+                    <button className="button button-secondary" onClick={closeSessionEditor} type="button">Cancel</button>
+                    <button className="button button-primary" type="submit"><Check size={15} />{sessionEditingRecord ? "Save changes" : "Create session"}</button>
+                  </div>
+                </form>
+              </>
+            )}
           </section>
         </div>
       )}
@@ -740,8 +984,8 @@ function Dashboard({
             <div className="empty-state">
               <UsersRound size={18} />
               <strong>Your roster starts here</strong>
-              <p>Create a session to add players and set up your first game.</p>
-              <button className="button button-secondary" onClick={onCreateSession} type="button">Open sessions</button>
+              <p>Start a court booking. You can add the other players after entering the booker’s name.</p>
+              <button className="button button-secondary" onClick={onCreateSession} type="button">Create a session</button>
             </div>
           ) : (
             <div className="roster-preview">
@@ -951,134 +1195,80 @@ function amountToInput(amountPaise: number) {
   return `${Math.floor(amountPaise / 100)}.${String(amountPaise % 100).padStart(2, "0")}`;
 }
 
+function localDateInputValue() {
+  const today = new Date();
+  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+}
+
+function createSessionDraft(bookedByPlayerId: string): SessionDraft {
+  return {
+    name: "",
+    sessionDate: localDateInputValue(),
+    startTime: "19:00",
+    endTime: "21:00",
+    courtCost: "600",
+    bookedByPlayerId,
+    defaultBet: "50",
+    playerIds: [bookedByPlayerId],
+  };
+}
+
+function sessionToDraft(session: BadmintonSession): SessionDraft {
+  return {
+    name: session.name,
+    sessionDate: session.sessionDate,
+    startTime: session.startTime,
+    endTime: session.endTime,
+    courtCost: amountToInput(session.courtCostPaise),
+    bookedByPlayerId: session.bookedByPlayerId,
+    defaultBet: amountToInput(session.defaultBetPaise),
+    playerIds: session.playerIds,
+  };
+}
+
 function SessionsPage({
   activePlayers,
   matches,
   onAddPlayer,
   onDeleteSession,
+  onCreateSession,
+  onEditSession,
   onEditPlayer,
   onRequestDeletePlayer,
   onEndSession,
   onRecordCourtPayment,
   onResolveMatch,
+  onSelectSession,
   onSaveSession,
   onStartMatch,
   onUpdateStatus,
   players,
+  selectedSessionId,
   sessions,
 }: {
   activePlayers: Player[];
   matches: MatchRecord[];
   onAddPlayer: () => void;
   onDeleteSession: (sessionId: string) => boolean;
+  onCreateSession: () => void;
+  onEditSession: (session: BadmintonSession) => void;
   onEditPlayer: (player: Player) => void;
   onRequestDeletePlayer: (player: Player) => void;
   onEndSession: (sessionId: string) => boolean;
   onRecordCourtPayment: (sessionId: string, fromPlayerId: string, amountPaise: number) => boolean;
   onResolveMatch: (sessionId: string, match: MatchRecord) => boolean;
+  onSelectSession: (sessionId: string | null) => void;
   onSaveSession: (session: BadmintonSession) => boolean;
   onStartMatch: (sessionId: string, match: MatchRecord) => boolean;
   onUpdateStatus: (sessionId: string, status: SessionStatus) => boolean;
   players: Player[];
+  selectedSessionId: string | null;
   sessions: BadmintonSession[];
 }) {
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingSession, setEditingSession] = useState<BadmintonSession | null>(null);
-  const [draft, setDraft] = useState<SessionDraft | null>(null);
   const [error, setError] = useState("");
   const [paymentTarget, setPaymentTarget] = useState<{ sessionId: string; playerId: string; duePaise: number } | null>(null);
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentError, setPaymentError] = useState("");
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
-
-  function openCreate() {
-    setEditingSession(null);
-    setError("");
-    setDraft({
-      name: "",
-      sessionDate: new Date().toISOString().slice(0, 10),
-      startTime: "19:00",
-      endTime: "21:00",
-      courtCost: "600",
-      bookedByPlayerId: activePlayers[0]?.id ?? "",
-      defaultBet: "50",
-      playerIds: activePlayers[0] ? [activePlayers[0].id] : [],
-    });
-    setDialogOpen(true);
-  }
-
-  function openEdit(session: BadmintonSession) {
-    setEditingSession(session);
-    setError("");
-    setDraft({
-      name: session.name,
-      sessionDate: session.sessionDate,
-      startTime: session.startTime,
-      endTime: session.endTime,
-      courtCost: amountToInput(session.courtCostPaise),
-      bookedByPlayerId: session.bookedByPlayerId,
-      defaultBet: amountToInput(session.defaultBetPaise),
-      playerIds: session.playerIds,
-    });
-    setDialogOpen(true);
-  }
-
-  function updateDraft<Key extends keyof SessionDraft>(key: Key, value: SessionDraft[Key]) {
-    setDraft((current) => current ? { ...current, [key]: value } : current);
-  }
-
-  function saveSession(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!draft) return;
-    const courtCostPaise = parseRupeesToPaise(draft.courtCost);
-    const defaultBetPaise = parseRupeesToPaise(draft.defaultBet);
-    if (courtCostPaise === null || defaultBetPaise === null) {
-      setError("Enter valid amounts with up to two decimal places.");
-      return;
-    }
-    if (draft.endTime <= draft.startTime) {
-      setError("End time must be later than start time.");
-      return;
-    }
-    if (draft.playerIds.length === 0 || !draft.playerIds.includes(draft.bookedByPlayerId)) {
-      setError("Select at least one attending player, including the court booker.");
-      return;
-    }
-    if (editingSession?.courtPayments.length) {
-      const attendeesChanged = [...draft.playerIds].sort().join() !== [...editingSession.playerIds].sort().join();
-      if (attendeesChanged || courtCostPaise !== editingSession.courtCostPaise || draft.bookedByPlayerId !== editingSession.bookedByPlayerId) {
-        setError("Attendance, court cost, and booker cannot change after payments are recorded.");
-        return;
-      }
-    }
-
-    const nextSession: BadmintonSession = {
-      id: editingSession?.id ?? crypto.randomUUID(),
-      name: draft.name.trim() || "Badminton session",
-      sessionDate: draft.sessionDate,
-      startTime: draft.startTime,
-      endTime: draft.endTime,
-      courtCostPaise,
-      bookedByPlayerId: draft.bookedByPlayerId,
-      defaultBetPaise,
-      status: editingSession?.status ?? "scheduled",
-      playerIds: draft.playerIds,
-      playersConfirmed: editingSession?.playersConfirmed ?? false,
-      workflowStep: editingSession?.workflowStep ?? "players",
-      draftTeamAPlayerIds: editingSession?.draftTeamAPlayerIds ?? [],
-      draftTeamBPlayerIds: editingSession?.draftTeamBPlayerIds ?? [],
-      draftBettingPairs: editingSession?.draftBettingPairs ?? [],
-      courtPayments: editingSession?.courtPayments ?? [],
-      createdAt: editingSession?.createdAt ?? new Date().toISOString(),
-    };
-    if (!onSaveSession(nextSession)) {
-      setError("The session could not be saved. Check the details and available browser storage.");
-      return;
-    }
-    setDialogOpen(false);
-    setDraft(null);
-    setSelectedSessionId(nextSession.id);
-  }
 
   function changeStatus(session: BadmintonSession, status: SessionStatus) {
     if (status === "cancelled" && !window.confirm("Cancel this session? Its expense records will remain available.")) return;
@@ -1126,7 +1316,7 @@ function SessionsPage({
       key={selectedSession.id}
       matches={matches.filter((match) => match.sessionId === selectedSession.id)}
       onAddPlayer={onAddPlayer}
-      onBack={() => setSelectedSessionId(null)}
+      onBack={() => onSelectSession(null)}
       onEditPlayer={onEditPlayer}
       onRequestDeletePlayer={onRequestDeletePlayer}
       onEndSession={onEndSession}
@@ -1142,27 +1332,23 @@ function SessionsPage({
     <>
       <div className="page-heading">
         <div><p className="eyebrow">COURT BOOKINGS & ATTENDANCE</p><h1>Sessions</h1><p>Set the court, invite the group, split the cost. History with matches or payments is preserved.</p></div>
-        <button className="button button-primary" disabled={activePlayers.length === 0} onClick={openCreate} type="button"><CirclePlus size={15} />New session</button>
+        <button className="button button-primary" onClick={onCreateSession} type="button"><CirclePlus size={15} />New session</button>
       </div>
 
       <div className="local-notice" role="status">
         <ShieldAlert size={15} />
         <span><strong>Local development mode.</strong> Sessions and payment entries are stored only in this browser; the Supabase data adapter is not connected yet.</span>
       </div>
+      {error && <p className="form-error" role="alert">{error}</p>}
 
-      {activePlayers.length === 0 && (
+      {sessions.length === 0 && (
         <div className="empty-state session-empty">
-        <UsersRound size={19} /><strong>Start by adding your first player</strong>
-        <p>Add players here, then create a session and choose who is attending.</p>
-        <button className="button button-primary" onClick={onAddPlayer} type="button"><CirclePlus size={15} />Add first player</button>
-        </div>
-      )}
-
-      {sessions.length === 0 && activePlayers.length > 0 && (
-        <div className="empty-state session-empty">
-          <CalendarDays size={20} /><strong>No sessions booked yet</strong>
-          <p>Create a session to set the court cost, choose attendees, and calculate each person’s share.</p>
-          <button className="button button-primary" onClick={openCreate} type="button"><CirclePlus size={15} />Create first session</button>
+          <CalendarDays size={20} />
+          <strong>{activePlayers.length === 0 ? "Start with a court booking" : "No sessions booked yet"}</strong>
+          <p>{activePlayers.length === 0
+            ? "Enter the court booker’s name first. If they’re new, they’ll be added to your player list."
+            : "Create a session to set the court cost, choose attendees, and calculate each person’s share."}</p>
+          <button className="button button-primary" onClick={onCreateSession} type="button"><CirclePlus size={15} />Create first session</button>
         </div>
       )}
 
@@ -1185,7 +1371,7 @@ function SessionsPage({
                   <p>{new Intl.DateTimeFormat("en", { weekday: "short", month: "short", day: "numeric", year: "numeric" }).format(new Date(`${session.sessionDate}T00:00:00`))} · {session.startTime}–{session.endTime}</p>
                 </div>
                 {session.status === "scheduled" && (
-                  <button className="button button-secondary" onClick={() => openEdit(session)} type="button"><Pencil size={14} />Edit</button>
+                  <button className="button button-secondary" onClick={() => onEditSession(session)} type="button"><Pencil size={14} />Edit</button>
                 )}
               </div>
 
@@ -1233,41 +1419,13 @@ function SessionsPage({
                 <div>
                   {session.status === "scheduled" && <button className="text-action" onClick={() => changeStatus(session, "cancelled")} type="button">Cancel session</button>}
                   {canDeleteSession(session, matches.filter((match) => match.sessionId === session.id).length) && <button aria-label={`Delete ${session.name}`} className="icon-button delete-session-button" onClick={() => requestDeleteSession(session)} title="Delete session" type="button"><Trash2 size={15} /></button>}
-                  {session.status !== "cancelled" && <button className="button button-primary" onClick={() => setSelectedSessionId(session.id)} type="button">{session.status === "completed" ? "View summary" : session.status === "active" ? "Open live session" : "Continue setup"}<ArrowRight size={14} /></button>}
+                  {session.status !== "cancelled" && <button className="button button-primary" onClick={() => onSelectSession(session.id)} type="button">{session.status === "completed" ? "View summary" : session.status === "active" ? "Open live session" : "Continue setup"}<ArrowRight size={14} /></button>}
                 </div>
               </div>
             </article>
           );
         })}
       </div>
-
-      {dialogOpen && draft && (
-        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDialogOpen(false); }}>
-          <section aria-labelledby="session-dialog-title" aria-modal="true" className="modal session-modal" role="dialog">
-            <div className="modal-heading">
-              <div><h2 id="session-dialog-title">{editingSession ? "Edit session" : "Create a session"}</h2><p>Set the court booking and default match amount. Choose attendees next.</p></div>
-              <button aria-label="Close dialog" className="icon-button" onClick={() => setDialogOpen(false)} type="button"><X size={17} /></button>
-            </div>
-            <form onSubmit={saveSession}>
-              <div className="field"><label htmlFor="session-name">Session name <span className="field-hint">Optional</span></label><input id="session-name" maxLength={80} onChange={(event) => updateDraft("name", event.target.value)} placeholder="Sunday Badminton" value={draft.name} /></div>
-              <div className="session-form-grid">
-                <div className="field"><label htmlFor="session-date">Date</label><input id="session-date" onChange={(event) => updateDraft("sessionDate", event.target.value)} required type="date" value={draft.sessionDate} /></div>
-                <div className="field"><label htmlFor="session-booker">Court booked by</label><select id="session-booker" onChange={(event) => {
-                  const bookedByPlayerId = event.target.value;
-                  setDraft((current) => current ? { ...current, bookedByPlayerId, playerIds: editingSession ? (current.playerIds.includes(bookedByPlayerId) ? current.playerIds : [...current.playerIds, bookedByPlayerId]) : [bookedByPlayerId] } : current);
-                }} required value={draft.bookedByPlayerId}>{activePlayers.map((player) => <option key={player.id} value={player.id}>{player.name}</option>)}</select></div>
-                <div className="field"><label htmlFor="session-start">Starts</label><input id="session-start" onChange={(event) => updateDraft("startTime", event.target.value)} required type="time" value={draft.startTime} /></div>
-                <div className="field"><label htmlFor="session-end">Ends</label><input id="session-end" onChange={(event) => updateDraft("endTime", event.target.value)} required type="time" value={draft.endTime} /></div>
-                <div className="field"><label htmlFor="court-cost">Court cost (₹)</label><input id="court-cost" inputMode="decimal" onChange={(event) => updateDraft("courtCost", event.target.value)} placeholder="600" value={draft.courtCost} /></div>
-                <div className="field"><label htmlFor="default-match-amount">Default match amount (₹)</label><input id="default-match-amount" inputMode="decimal" onChange={(event) => updateDraft("defaultBet", event.target.value)} placeholder="50" value={draft.defaultBet} /><span className="field-hint">Per player pairing.</span></div>
-              </div>
-              <p className="session-create-next-step">Attending players will be selected and confirmed after this booking is created.</p>
-              {error && <p className="form-error" role="alert">{error}</p>}
-              <div className="modal-actions"><button className="button button-secondary" onClick={() => setDialogOpen(false)} type="button">Cancel</button><button className="button button-primary" type="submit"><Check size={15} />{editingSession ? "Save changes" : "Create session"}</button></div>
-            </form>
-          </section>
-        </div>
-      )}
 
       {paymentTarget && (
         <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setPaymentTarget(null); }}>

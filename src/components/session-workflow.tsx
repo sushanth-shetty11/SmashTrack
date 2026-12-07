@@ -19,6 +19,7 @@ import { calculateBettingTransactions, generateTeams, type MatchRecord, type Tea
 import { getBalances, getCourtSuggestions, getNetBettingSuggestions } from "@/lib/settlement";
 import { calculatePlayerStatistics } from "@/lib/statistics";
 import { skillNames } from "@/lib/player-skills";
+import PlayerSelect from "@/components/player-select";
 
 type Player = { id: string; name: string; skillRating: number; isActive: boolean; createdAt: string };
 
@@ -323,7 +324,7 @@ export default function SessionWorkflow({
                 <button className="button button-secondary" onClick={startManualTeams} type="button"><UsersRound size={15} />Manual team selection</button>
               </div>
               {teamA.length === 2 && teamB.length === 2 && <div className="workflow-teams-board">
-                {[{ team: "A" as const, ids: teamA }, { team: "B" as const, ids: teamB }].map(({ team, ids }) => <div className={`team-column team-${team.toLowerCase()}`} key={team}><div className="team-label"><span>TEAM {team}</span><strong>{ids.reduce((sum, id) => sum + (players.find((player) => player.id === id)?.skillRating ?? 0), 0)} skill</strong></div>{ids.map((playerId, index) => <label className="team-player-select" key={`${team}-${index}`}><span className="player-avatar">{playerInitials(playerName(playerId))}</span><select aria-label={`Team ${team} player ${index + 1}`} onChange={(event) => editTeamPlayer(team, index, event.target.value)} value={playerId}>{activeAttendees.map((player) => <option key={player.id} value={player.id}>{player.name} · {player.skillRating}</option>)}</select></label>)}</div>)}
+                {[{ team: "A" as const, ids: teamA }, { team: "B" as const, ids: teamB }].map(({ team, ids }) => <div className={`team-column team-${team.toLowerCase()}`} key={team}><div className="team-label"><span>TEAM {team}</span><strong>{ids.reduce((sum, id) => sum + (players.find((player) => player.id === id)?.skillRating ?? 0), 0)} skill</strong></div>{ids.map((playerId, index) => <div className="team-player-select" key={`${team}-${index}`}><span className="player-avatar">{playerInitials(playerName(playerId))}</span><PlayerSelect ariaLabel={`Team ${team} player ${index + 1}`} className="team-player-picker" onChange={(nextPlayerId) => editTeamPlayer(team, index, nextPlayerId)} options={activeAttendees.map((player) => ({ value: player.id, label: `${player.name} · ${player.skillRating}` }))} value={playerId} /></div>)}</div>)}
               </div>}
               <div className="workflow-actions"><span>Teams do not start a match until you confirm them.</span><button className="button button-primary" disabled={teamA.length !== 2 || teamB.length !== 2} onClick={confirmTeams} type="button"><Check size={15} />Confirm teams</button></div>
             </>
@@ -337,7 +338,27 @@ export default function SessionWorkflow({
           <div className="workflow-match-teams"><div className="workflow-team-summary team-a"><span>TEAM A</span>{teamA.map((id) => <strong key={id}>{playerName(id)}</strong>)}</div><span className="workflow-versus">vs</span><div className="workflow-team-summary team-b"><span>TEAM B</span>{teamB.map((id) => <strong key={id}>{playerName(id)}</strong>)}</div></div>
           <div className="field workflow-bet-field"><label htmlFor="workflow-bet-amount">Amount per pairing (₹)</label><input id="workflow-bet-amount" inputMode="decimal" onChange={(event) => setBetAmountValue(event.target.value)} value={betAmount} /><span className="field-hint">Starts from the session default of {formatPaise(session.defaultBetPaise)}. Change it for this match if needed.</span></div>
           <div className="workflow-pairings-heading"><div><h3>Player pairings</h3><span>Check who is paired together. The amount is tracked for each pair.</span></div><button className="text-action" onClick={swapPairings} type="button"><RotateCcw size={13} />Swap opponents</button></div>
-          <div className="workflow-pairing-list">{session.draftBettingPairs.map((pair, index) => <div className="workflow-pairing-row" key={pair.id}><span className="pair-number">{index + 1}</span><select aria-label={`Pair ${index + 1} Team A player`} onChange={(event) => changePair(index, "playerAId", event.target.value)} value={pair.playerAId}>{teamA.map((id) => <option key={id} value={id}>{playerName(id)}</option>)}</select><span className="pair-vs">vs</span><select aria-label={`Pair ${index + 1} Team B player`} onChange={(event) => changePair(index, "playerBId", event.target.value)} value={pair.playerBId}>{teamB.map((id) => <option key={id} value={id}>{playerName(id)}</option>)}</select><strong>{formatPaise(parseRupeesToPaise(betAmount) ?? pair.amountPaise)}</strong></div>)}</div>
+          <div className="workflow-pairing-list">{session.draftBettingPairs.map((pair, index) => (
+            <div className="workflow-pairing-row" key={pair.id}>
+              <span className="pair-number">{index + 1}</span>
+              <PlayerSelect
+                ariaLabel={`Pair ${index + 1} Team A player`}
+                className="workflow-pairing-picker"
+                onChange={(playerId) => changePair(index, "playerAId", playerId)}
+                options={teamA.map((id) => ({ value: id, label: playerName(id) }))}
+                value={pair.playerAId}
+              />
+              <span className="pair-vs">vs</span>
+              <PlayerSelect
+                ariaLabel={`Pair ${index + 1} Team B player`}
+                className="workflow-pairing-picker"
+                onChange={(playerId) => changePair(index, "playerBId", playerId)}
+                options={teamB.map((id) => ({ value: id, label: playerName(id) }))}
+                value={pair.playerBId}
+              />
+              <strong>{formatPaise(parseRupeesToPaise(betAmount) ?? pair.amountPaise)}</strong>
+            </div>
+          ))}</div>
           {error && <p className="form-error" role="alert">{error}</p>}
           <div className="workflow-actions"><button className="button button-secondary" onClick={() => updateSession({ workflowStep: "teams" })} type="button"><ArrowLeft size={14} />Back to teams</button><button className="button button-primary" onClick={startMatch} type="button"><Trophy size={15} />Start match {nextMatchNumber}</button></div>
         </section>

@@ -1,5 +1,16 @@
+import { Suspense } from "react";
 import SmashTrack from "@/components/smashtrack";
+import { getWorkspaceBootstrap } from "@/lib/supabase/repository";
+
+async function SmashTrackLoader() {
+  const initialBootstrap = await getWorkspaceBootstrap();
+  return <SmashTrack initialBootstrap={initialBootstrap} />;
+}
 
 export default function Home() {
-  return <SmashTrack />;
+  return (
+    <Suspense fallback={<div className="workspace-loading">Loading SmashTrack…</div>}>
+      <SmashTrackLoader />
+    </Suspense>
+  );
 }

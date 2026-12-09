@@ -2,10 +2,12 @@
 
 import { ArrowDownRight, ArrowRight, ArrowUpRight, BadgeIndianRupee, Check, CircleHelp, ShieldAlert, X } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
-import { formatPaise, parseRupeesToPaise, splitCourtCost, type BadmintonSession } from "@/lib/finance";
+import { formatPaise, paiseToRupeeInput, parseRupeesToPaise, splitCourtCost, type BadmintonSession } from "@/lib/finance";
 import { calculateBettingTransactions, type MatchRecord } from "@/lib/matches";
+import type { Player } from "@/lib/players";
 import {
   getBettingBalances,
+  getBettingOutstandingPaise,
   getCourtObligations,
   getCourtSuggestions,
   getNetBettingSuggestions,
@@ -13,24 +15,26 @@ import {
   type SuggestedPayment,
 } from "@/lib/settlement";
 
-type Player = { id: string; name: string };
-
 export default function SettlementPage({
+  canManage,
   sessions,
   matches,
+  mode,
   players,
   bettingPayments,
   onGoToSessions,
   onRecordCourtPayment,
   onRecordBettingPayment,
 }: {
+  canManage: boolean;
   sessions: BadmintonSession[];
   matches: MatchRecord[];
+  mode: "local" | "supabase";
   players: Player[];
   bettingPayments: BettingPayment[];
   onGoToSessions: () => void;
-  onRecordCourtPayment: (sessionId: string, fromPlayerId: string, amountPaise: number) => boolean;
-  onRecordBettingPayment: (fromPlayerId: string, toPlayerId: string, amountPaise: number) => boolean;
+  onRecordCourtPayment: (sessionId: string, fromPlayerId: string, amountPaise: number) => boolean | Promise<boolean>;
+  onRecordBettingPayment: (fromPlayerId: string, toPlayerId: string, amountPaise: number) => boolean | Promise<boolean>;
 }) {
   const [paymentTarget, setPaymentTarget] = useState<{ kind: "court" | "betting"; sessionId?: string; from: string; to: string; amount: number } | null>(null);
   const [amount, setAmount] = useState("");
@@ -41,7 +45,7 @@ export default function SettlementPage({
   const bettingBalances = useMemo(() => getBettingBalances(matches, bettingPayments), [matches, bettingPayments]);
   const bettingSuggestions = useMemo(() => getNetBettingSuggestions(matches, bettingPayments), [matches, bettingPayments]);
   const courtOutstanding = courtObligations.reduce((sum, item) => sum + item.amountPaise, 0);
-  const bettingOutstanding = [...bettingBalances.values()].filter((balance) => balance < 0).reduce((sum, balance) => sum + Math.abs(balance), 0);
+  const bettingOutstanding = getBettingOutstandingPaise(bettingBalances);
   const courtTotal = sessions.reduce((sum, session) => sum + session.courtCostPaise, 0);
   const bettingTransactions = matches.flatMap((match) => calculateBettingTransactions(match));
 
@@ -51,12 +55,12 @@ export default function SettlementPage({
 
   function openPayment(kind: "court" | "betting", payment: SuggestedPayment, sessionId?: string) {
     setPaymentTarget({ kind, sessionId, from: payment.fromPlayerId, to: payment.toPlayerId, amount: payment.amountPaise });
-    setAmount(`${Math.floor(payment.amountPaise / 100)}.${String(payment.amountPaise % 100).padStart(2, "0")}`);
+    setAmount(paiseToRupeeInput(payment.amountPaise));
     setError("");
     setNotice("");
   }
 
-  function savePayment(event: FormEvent<HTMLFormElement>) {
+  async function savePayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!paymentTarget) return;
     const amountPaise = parseRupeesToPaise(amount);
@@ -65,8 +69,8 @@ export default function SettlementPage({
       return;
     }
     const saved = paymentTarget.kind === "court" && paymentTarget.sessionId
-      ? onRecordCourtPayment(paymentTarget.sessionId, paymentTarget.from, amountPaise)
-      : onRecordBettingPayment(paymentTarget.from, paymentTarget.to, amountPaise);
+      ? await onRecordCourtPayment(paymentTarget.sessionId, paymentTarget.from, amountPaise)
+      : await onRecordBettingPayment(paymentTarget.from, paymentTarget.to, amountPaise);
     if (!saved) {
       setError("This payment could not be recorded. Refresh the balances and try again.");
       return;
@@ -86,7 +90,7 @@ export default function SettlementPage({
         <div><p className="eyebrow">GROUP MONEY, CLEARLY SEPARATED</p><h1>Settlement</h1><p>Court expenses and match payments are tracked separately.</p></div>
       </div>
 
-      <div className="local-notice" role="status"><ShieldAlert size={15} /><span><strong>Local development mode.</strong> Balances and confirmed payment entries are stored only in this browser.</span></div>
+      {mode === "local" && <div className="local-notice" role="status"><ShieldAlert size={15} /><span><strong>Local development mode.</strong> Balances and confirmed payment entries are stored only in this browser.</span></div>}
 
       <section className="settlement-overview" aria-label="Combined outstanding summary">
         <div><span>Court still owed</span><strong>{formatPaise(courtOutstanding)}</strong></div>
@@ -115,7 +119,7 @@ export default function SettlementPage({
                       <div className="suggested-payment" key={`${payment.fromPlayerId}-${payment.toPlayerId}-${index}`}>
                         <span className="suggested-direction"><strong>{playerName(payment.fromPlayerId)}</strong><span>pays</span><strong>{playerName(payment.toPlayerId)}</strong></span>
                         <strong className="suggested-amount">{formatPaise(payment.amountPaise)}</strong>
-                        <button className="button button-secondary" onClick={() => openPayment("court", payment, session.id)} type="button">Record payment</button>
+                        {canManage && <button className="button button-secondary" onClick={() => openPayment("court", payment, session.id)} type="button">Record payment</button>}
                       </div>
                     ))}</div>
                   ) : <div className="settled-note"><Check size={14} />Court reimbursements are settled.</div>}
@@ -150,7 +154,7 @@ export default function SettlementPage({
                   <div className="suggested-payment" key={`${payment.fromPlayerId}-${payment.toPlayerId}-${index}`}>
                     <span aria-label={`${playerName(payment.fromPlayerId)} pays ${playerName(payment.toPlayerId)}`} className="suggested-direction" role="img"><strong>{playerName(payment.fromPlayerId)}</strong><ArrowRight aria-hidden="true" className="transfer-arrow" size={14} /><strong>{playerName(payment.toPlayerId)}</strong></span>
                     <strong className="suggested-amount">{formatPaise(payment.amountPaise)}</strong>
-                    <button className="button button-secondary" onClick={() => openPayment("betting", payment)} type="button">Record payment</button>
+                    {canManage && <button className="button button-secondary" onClick={() => openPayment("betting", payment)} type="button">Record payment</button>}
                   </div>
                 ))}
               </div>

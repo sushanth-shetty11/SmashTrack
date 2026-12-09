@@ -14,14 +14,20 @@ import {
   UsersRound,
 } from "lucide-react";
 import { useState } from "react";
-import { formatPaise, parseRupeesToPaise, splitCourtCost, type BadmintonSession, type SessionWorkflowStep } from "@/lib/finance";
+import {
+  formatPaise,
+  formatSessionDate,
+  paiseToRupeeInput,
+  parseRupeesToPaise,
+  splitCourtCost,
+  type BadmintonSession,
+  type SessionWorkflowStep,
+} from "@/lib/finance";
 import { calculateBettingTransactions, generateTeams, type MatchRecord, type TeamMode } from "@/lib/matches";
-import { getBalances, getCourtSuggestions, getNetBettingSuggestions } from "@/lib/settlement";
+import { getPlayerInitials, skillNames, type Player } from "@/lib/players";
+import { getBalances, getCourtPaidByPlayer, getCourtSuggestions, getNetBettingSuggestions } from "@/lib/settlement";
 import { calculatePlayerStatistics } from "@/lib/statistics";
-import { skillNames } from "@/lib/player-skills";
 import PlayerSelect from "@/components/player-select";
-
-type Player = { id: string; name: string; skillRating: number; isActive: boolean; createdAt: string };
 
 const workflowProgress: { step: SessionWorkflowStep; label: string }[] = [
   { step: "players", label: "Players" },
@@ -32,15 +38,8 @@ const workflowProgress: { step: SessionWorkflowStep; label: string }[] = [
   { step: "summary", label: "Summary" },
 ];
 
-function amountToInput(amountPaise: number) {
-  return `${Math.floor(amountPaise / 100)}.${String(amountPaise % 100).padStart(2, "0")}`;
-}
-
-function playerInitials(name: string) {
-  return name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("");
-}
-
 export default function SessionWorkflow({
+  canManage = true,
   session,
   players,
   matches,
@@ -53,6 +52,7 @@ export default function SessionWorkflow({
   onResolveMatch,
   onEndSession,
 }: {
+  canManage?: boolean;
   session: BadmintonSession;
   players: Player[];
   matches: MatchRecord[];
@@ -60,12 +60,12 @@ export default function SessionWorkflow({
   onAddPlayer: () => void;
   onEditPlayer: (player: Player) => void;
   onRequestDeletePlayer: (player: Player) => void;
-  onUpdateSession: (session: BadmintonSession) => boolean;
-  onStartMatch: (sessionId: string, match: MatchRecord) => boolean;
-  onResolveMatch: (sessionId: string, match: MatchRecord) => boolean;
-  onEndSession: (sessionId: string) => boolean;
+  onUpdateSession: (session: BadmintonSession) => boolean | Promise<boolean>;
+  onStartMatch: (sessionId: string, match: MatchRecord) => boolean | Promise<boolean>;
+  onResolveMatch: (sessionId: string, match: MatchRecord) => boolean | Promise<boolean>;
+  onEndSession: (sessionId: string) => boolean | Promise<boolean>;
 }) {
-  const [betAmount, setBetAmount] = useState(() => amountToInput(session.draftBettingPairs[0]?.amountPaise ?? session.defaultBetPaise));
+  const [betAmount, setBetAmount] = useState(() => paiseToRupeeInput(session.draftBettingPairs[0]?.amountPaise ?? session.defaultBetPaise));
   const [error, setError] = useState("");
   const [endConfirmationOpen, setEndConfirmationOpen] = useState(false);
 
@@ -82,16 +82,15 @@ export default function SessionWorkflow({
   const currentStepIndex = session.status === "completed"
     ? workflowProgress.length - 1
     : workflowProgress.findIndex((item) => item.step === session.workflowStep);
-  const sessionDate = new Intl.DateTimeFormat("en", { weekday: "short", month: "short", day: "numeric", year: "numeric" })
-    .format(new Date(`${session.sessionDate}T00:00:00`));
+  const sessionDate = formatSessionDate(session.sessionDate);
 
   function playerName(id: string) {
     return players.find((player) => player.id === id)?.name ?? "Removed player";
   }
 
-  function updateSession(patch: Partial<BadmintonSession>) {
+  async function updateSession(patch: Partial<BadmintonSession>) {
     const updated = { ...session, ...patch };
-    if (!onUpdateSession(updated)) setError("Could not save this session step. Check browser storage and try again.");
+    if (!(await onUpdateSession(updated))) setError("Could not save this session step. Check your connection and try again.");
     else setError("");
   }
 
@@ -184,7 +183,7 @@ export default function SessionWorkflow({
         { id: crypto.randomUUID(), playerAId: teamA[1], playerBId: teamB[1], amountPaise: defaultAmount },
       ],
     });
-    setBetAmount(amountToInput(defaultAmount));
+    setBetAmount(paiseToRupeeInput(defaultAmount));
   }
 
   function changePair(index: number, side: "playerAId" | "playerBId", playerId: string) {
@@ -212,7 +211,7 @@ export default function SessionWorkflow({
     updateSession({ draftBettingPairs: session.draftBettingPairs.map((pair) => ({ ...pair, amountPaise })) });
   }
 
-  function startMatch() {
+  async function startMatch() {
     const amountPaise = parseRupeesToPaise(betAmount);
     if (amountPaise === null || amountPaise < 0) {
       setError("Enter a valid match amount with up to two decimal places.");
@@ -235,10 +234,10 @@ export default function SessionWorkflow({
       createdAt: now,
       updatedAt: now,
     };
-    if (!onStartMatch(session.id, match)) setError("Could not start this match. Check the saved teams and try again.");
+    if (!(await onStartMatch(session.id, match))) setError("Could not start this match. Check the saved teams and try again.");
   }
 
-  function resolveMatch(winningTeam: "A" | "B" | null) {
+  async function resolveMatch(winningTeam: "A" | "B" | null) {
     if (!currentMatch) return;
     const result: MatchRecord = {
       ...currentMatch,
@@ -246,11 +245,11 @@ export default function SessionWorkflow({
       status: winningTeam ? "completed" : "abandoned",
       updatedAt: new Date().toISOString(),
     };
-    if (!onResolveMatch(session.id, result)) setError("Could not save this match result. Try again.");
+    if (!(await onResolveMatch(session.id, result))) setError("Could not save this match result. Try again.");
   }
 
   function startNextMatch() {
-    updateSession({
+    void updateSession({
       workflowStep: "teams",
       draftTeamAPlayerIds: [],
       draftTeamBPlayerIds: [],
@@ -263,8 +262,8 @@ export default function SessionWorkflow({
     setEndConfirmationOpen(true);
   }
 
-  function confirmEndSession() {
-    if (!onEndSession(session.id)) {
+  async function confirmEndSession() {
+    if (!(await onEndSession(session.id))) {
       setError("Could not end the session. Try again.");
       return;
     }
@@ -275,10 +274,6 @@ export default function SessionWorkflow({
   const transactions = sessionMatches.flatMap((match) => calculateBettingTransactions(match));
   const bettingBalances = getBalances(transactions);
   const courtShares = splitCourtCost(session.courtCostPaise, session.playerIds);
-  const courtReceivedByPlayer = new Map<string, number>();
-  for (const payment of session.courtPayments) {
-    courtReceivedByPlayer.set(payment.fromPlayerId, (courtReceivedByPlayer.get(payment.fromPlayerId) ?? 0) + payment.amountPaise);
-  }
   const courtSuggestions = getCourtSuggestions([session]);
   const bettingSuggestions = getNetBettingSuggestions(sessionMatches);
   return (
@@ -301,7 +296,7 @@ export default function SessionWorkflow({
           <div className="workflow-player-list">
             {players.map((player) => (
               <div className={`workflow-player${player.isActive ? "" : " is-inactive"}`} key={player.id}>
-                <label className="workflow-player-select"><input checked={session.playerIds.includes(player.id)} disabled={!player.isActive || player.id === session.bookedByPlayerId} onChange={() => togglePlayer(player.id)} type="checkbox" /><span className="player-avatar">{playerInitials(player.name)}</span><span className="workflow-player-copy"><strong>{player.name}{player.id === session.bookedByPlayerId ? " · Court booker" : ""}</strong><small>{skillNames[player.skillRating]} · {player.skillRating}/5{player.isActive ? "" : " · Inactive"}</small></span></label>
+                <label className="workflow-player-select"><input checked={session.playerIds.includes(player.id)} disabled={!player.isActive || player.id === session.bookedByPlayerId} onChange={() => togglePlayer(player.id)} type="checkbox" /><span className="player-avatar">{getPlayerInitials(player.name)}</span><span className="workflow-player-copy"><strong>{player.name}{player.id === session.bookedByPlayerId ? " · Court booker" : ""}</strong><small>{skillNames[player.skillRating]} · {player.skillRating}/5{player.isActive ? "" : " · Inactive"}</small></span></label>
                 <div className="workflow-player-actions">
                   <button aria-label={`Edit ${player.name} rating`} className="icon-button" onClick={() => onEditPlayer(player)} title="Edit player rating" type="button"><Pencil size={14} /></button>
                   <button aria-label={`Delete ${player.name}`} className="icon-button delete-player-button" onClick={() => onRequestDeletePlayer(player)} title="Delete player" type="button"><Trash2 size={14} /></button>
@@ -309,7 +304,7 @@ export default function SessionWorkflow({
               </div>
             ))}
           </div>
-          <div className="workflow-actions split-actions"><button className="button button-secondary" onClick={onAddPlayer} type="button"><UsersRound size={15} />Add player</button><button className="button button-primary" onClick={confirmPlayers} type="button"><Check size={15} />Confirm players</button></div>
+          <div className="workflow-actions split-actions">{canManage && <button className="button button-secondary" onClick={onAddPlayer} type="button"><UsersRound size={15} />Add player</button>}<button className="button button-primary" disabled={!canManage} onClick={confirmPlayers} type="button"><Check size={15} />Confirm players</button></div>
         </section>
       )}
 
@@ -324,7 +319,7 @@ export default function SessionWorkflow({
                 <button className="button button-secondary" onClick={startManualTeams} type="button"><UsersRound size={15} />Manual team selection</button>
               </div>
               {teamA.length === 2 && teamB.length === 2 && <div className="workflow-teams-board">
-                {[{ team: "A" as const, ids: teamA }, { team: "B" as const, ids: teamB }].map(({ team, ids }) => <div className={`team-column team-${team.toLowerCase()}`} key={team}><div className="team-label"><span>TEAM {team}</span><strong>{ids.reduce((sum, id) => sum + (players.find((player) => player.id === id)?.skillRating ?? 0), 0)} skill</strong></div>{ids.map((playerId, index) => <div className="team-player-select" key={`${team}-${index}`}><span className="player-avatar">{playerInitials(playerName(playerId))}</span><PlayerSelect ariaLabel={`Team ${team} player ${index + 1}`} className="team-player-picker" onChange={(nextPlayerId) => editTeamPlayer(team, index, nextPlayerId)} options={activeAttendees.map((player) => ({ value: player.id, label: `${player.name} · ${player.skillRating}` }))} value={playerId} /></div>)}</div>)}
+                {[{ team: "A" as const, ids: teamA }, { team: "B" as const, ids: teamB }].map(({ team, ids }) => <div className={`team-column team-${team.toLowerCase()}`} key={team}><div className="team-label"><span>TEAM {team}</span><strong>{ids.reduce((sum, id) => sum + (players.find((player) => player.id === id)?.skillRating ?? 0), 0)} skill</strong></div>{ids.map((playerId, index) => <div className="team-player-select" key={`${team}-${index}`}><span className="player-avatar">{getPlayerInitials(playerName(playerId))}</span><PlayerSelect ariaLabel={`Team ${team} player ${index + 1}`} className="team-player-picker" onChange={(nextPlayerId) => editTeamPlayer(team, index, nextPlayerId)} options={activeAttendees.map((player) => ({ value: player.id, label: `${player.name} · ${player.skillRating}` }))} value={playerId} /></div>)}</div>)}
               </div>}
               <div className="workflow-actions"><span>Teams do not start a match until you confirm them.</span><button className="button button-primary" disabled={teamA.length !== 2 || teamB.length !== 2} onClick={confirmTeams} type="button"><Check size={15} />Confirm teams</button></div>
             </>
@@ -392,7 +387,7 @@ export default function SessionWorkflow({
           <section className="summary-player-results"><div className="summary-section-heading"><h3>Player results</h3><span>Completed matches only · skill ratings stay manual</span></div><div className="summary-result-header"><span>Player</span><span>Skill</span><span>W–L</span><span>Win rate</span></div>{attendingPlayers.map((player) => { const stats = calculatePlayerStatistics(player.id, sessionMatches, [session], []); return <div className="summary-result-row" key={player.id}><strong>{player.name}</strong><span>{player.skillRating} / 5</span><span>{stats.wins}–{stats.losses}</span><b>{stats.winPercentage.toFixed(0)}%</b></div>; })}</section>
           <div className="summary-ledger-grid">
             <section><div className="summary-section-heading"><h3>Match balances</h3><span>Separate from court expenses</span></div>{attendingPlayers.map((player) => { const stats = calculatePlayerStatistics(player.id, sessionMatches, [], []); const net = bettingBalances.get(player.id) ?? 0; return <div className="summary-balance-row" key={player.id}><span>{player.name}</span><small>To receive {formatPaise(stats.bettingWonPaise)} · To pay {formatPaise(stats.bettingLostPaise)}</small><strong className={net > 0 ? "receivable" : net < 0 ? "payable" : ""}>{net > 0 ? "To receive " : net < 0 ? "To pay " : "Settled "}{formatPaise(Math.abs(net))}</strong></div>; })}<SuggestedTransfers title="Suggested match payments" payments={bettingSuggestions} playerName={playerName} /></section>
-            <section><div className="summary-section-heading"><h3>Court expenses</h3><span>{formatPaise(session.courtCostPaise)} booked by {playerName(session.bookedByPlayerId)}</span></div>{session.playerIds.map((playerId) => { const share = courtShares[playerId] ?? 0; const isBooker = playerId === session.bookedByPlayerId; const paid = isBooker ? share : courtReceivedByPlayer.get(playerId) ?? 0; const due = isBooker ? 0 : Math.max(0, share - paid); return <div className="summary-balance-row" key={playerId}><span>{playerName(playerId)}</span><small>Share {formatPaise(share)} · paid {formatPaise(paid)}{isBooker ? " upfront" : ""}</small><strong className={due > 0 ? "payable" : "receivable"}>{due > 0 ? `To pay ${formatPaise(due)}` : "Settled"}</strong></div>; })}<SuggestedTransfers title="Court reimbursements" payments={courtSuggestions} playerName={playerName} /></section>
+            <section><div className="summary-section-heading"><h3>Court expenses</h3><span>{formatPaise(session.courtCostPaise)} booked by {playerName(session.bookedByPlayerId)}</span></div>{session.playerIds.map((playerId) => { const share = courtShares[playerId] ?? 0; const isBooker = playerId === session.bookedByPlayerId; const paid = isBooker ? share : getCourtPaidByPlayer(session, playerId); const due = isBooker ? 0 : Math.max(0, share - paid); return <div className="summary-balance-row" key={playerId}><span>{playerName(playerId)}</span><small>Share {formatPaise(share)} · paid {formatPaise(paid)}{isBooker ? " upfront" : ""}</small><strong className={due > 0 ? "payable" : "receivable"}>{due > 0 ? `To pay ${formatPaise(due)}` : "Settled"}</strong></div>; })}<SuggestedTransfers title="Court reimbursements" payments={courtSuggestions} playerName={playerName} /></section>
           </div>
           <div className="workflow-actions"><button className="button button-secondary" onClick={onBack} type="button"><ArrowLeft size={14} />All sessions</button></div>
         </section>

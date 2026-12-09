@@ -1,8 +1,8 @@
 import { z } from "zod";
 
-export const sessionStatusSchema = z.enum(["scheduled", "active", "completed", "cancelled"]);
+const sessionStatusSchema = z.enum(["scheduled", "active", "completed", "cancelled"]);
 export type SessionStatus = z.infer<typeof sessionStatusSchema>;
-export const sessionWorkflowStepSchema = z.enum(["players", "teams", "match_setup", "result", "next_match", "summary"]);
+const sessionWorkflowStepSchema = z.enum(["players", "teams", "match_setup", "result", "next_match", "summary"]);
 export type SessionWorkflowStep = z.infer<typeof sessionWorkflowStepSchema>;
 
 const draftBettingPairSchema = z.object({
@@ -50,7 +50,10 @@ export const sessionSchema = z.object({
 export const sessionsSchema = z.array(sessionSchema);
 export type BadmintonSession = z.infer<typeof sessionSchema>;
 
-export function canDeleteSession(session: BadmintonSession, matchCount: number): boolean {
+export function canDeleteSession(
+  session: { status: SessionStatus; courtPayments: readonly unknown[] },
+  matchCount: number,
+): boolean {
   return (session.status === "scheduled" || session.status === "cancelled")
     && matchCount === 0
     && session.courtPayments.length === 0;
@@ -88,4 +91,25 @@ export function formatPaise(amountPaise: number): string {
     minimumFractionDigits: amountPaise % 100 === 0 ? 0 : 2,
     maximumFractionDigits: 2,
   }).format(amountPaise / 100);
+}
+
+/** Format paise as a fixed two-decimal rupee string for controlled text inputs. */
+export function paiseToRupeeInput(amountPaise: number): string {
+  return `${Math.floor(amountPaise / 100)}.${String(amountPaise % 100).padStart(2, "0")}`;
+}
+
+/** Format an ISO YYYY-MM-DD session date for display in session headers. */
+export function formatSessionDate(sessionDate: string): string {
+  return new Intl.DateTimeFormat("en", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(new Date(`${sessionDate}T00:00:00`));
+}
+
+/** Return today's local calendar date as YYYY-MM-DD for date inputs. */
+export function localDateInputValue(): string {
+  const today = new Date();
+  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
 }

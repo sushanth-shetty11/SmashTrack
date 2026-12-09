@@ -1,0 +1,178 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { canDeleteSession, sessionSchema } from "@/lib/finance";
+import { apiError, requireManageGroupContext } from "@/lib/supabase/repository";
+
+const updateSessionBodySchema = z.object({
+  groupId: z.string().uuid(),
+  session: sessionSchema,
+});
+
+const deleteSessionBodySchema = z.object({
+  groupId: z.string().uuid(),
+});
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ sessionId: string }> },
+) {
+  const { sessionId } = await context.params;
+  const parsed = updateSessionBodySchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) {
+    return apiError(parsed.error.issues[0]?.message ?? "Invalid session payload.");
+  }
+
+  const { groupId, session } = parsed.data;
+  if (session.id !== sessionId) {
+    return apiError("Session ID mismatch.");
+  }
+  if (session.endTime <= session.startTime) {
+    return apiError("End time must be later than start time.");
+  }
+
+  const auth = await requireManageGroupContext(groupId);
+  if ("errorResponse" in auth) return auth.errorResponse;
+
+  const { data: existingSession, error: fetchError } = await auth.supabase
+    .from("sessions")
+    .select("status, booked_by_player_id")
+    .eq("group_id", groupId)
+    .eq("id", sessionId)
+    .single();
+
+  if (fetchError || !existingSession) {
+    return apiError(fetchError?.message ?? "Session not found.", 404);
+  }
+
+  const { data: existingAttendees, error: attendeesFetchError } = await auth.supabase
+    .from("session_players")
+    .select("player_id")
+    .eq("group_id", groupId)
+    .eq("session_id", sessionId);
+
+  if (attendeesFetchError) {
+    return apiError(attendeesFetchError.message);
+  }
+
+  const currentAttendeeIds = new Set((existingAttendees ?? []).map((row) => row.player_id as string));
+  const nextAttendeeIds = new Set(session.playerIds);
+  const toInsert = session.playerIds.filter((id) => !currentAttendeeIds.has(id));
+  const toDelete = [...currentAttendeeIds].filter((id) => !nextAttendeeIds.has(id));
+
+  // Insert new attendees (including any new booker) before updating booked_by_player_id and removing dropped players.
+  if (toInsert.length > 0) {
+    const { error: insertAttendeesError } = await auth.supabase
+      .from("session_players")
+      .upsert(
+        toInsert.map((playerId) => ({
+          group_id: groupId,
+          session_id: sessionId,
+          player_id: playerId,
+        })),
+        { onConflict: "session_id,player_id" },
+      );
+    if (insertAttendeesError) {
+      return apiError(insertAttendeesError.message);
+    }
+  }
+
+  const { error: updateError } = await auth.supabase
+    .from("sessions")
+    .update({
+      name: session.name || "Badminton session",
+      session_date: session.sessionDate,
+      start_time: session.startTime,
+      end_time: session.endTime,
+      court_cost_paise: session.courtCostPaise,
+      booked_by_player_id: session.bookedByPlayerId,
+      default_bet_paise: session.defaultBetPaise,
+      status: session.status,
+      players_confirmed: session.playersConfirmed,
+      workflow_step: session.workflowStep,
+      draft_team_a_player_ids: session.draftTeamAPlayerIds,
+      draft_team_b_player_ids: session.draftTeamBPlayerIds,
+      draft_betting_pairs: session.draftBettingPairs,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("group_id", groupId)
+    .eq("id", sessionId);
+
+  if (updateError) {
+    return apiError(updateError.message);
+  }
+
+  if (toDelete.length > 0 && existingSession.status === "scheduled") {
+    const { error: deleteAttendeesError } = await auth.supabase
+      .from("session_players")
+      .delete()
+      .eq("group_id", groupId)
+      .eq("session_id", sessionId)
+      .in("player_id", toDelete);
+    if (deleteAttendeesError) {
+      return apiError(deleteAttendeesError.message);
+    }
+  }
+
+  return NextResponse.json({ id: sessionId });
+}
+
+export async function DELETE(
+  request: Request,
+  context: { params: Promise<{ sessionId: string }> },
+) {
+  const { sessionId } = await context.params;
+  const parsed = deleteSessionBodySchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) {
+    return apiError("Group ID is required.");
+  }
+
+  const { groupId } = parsed.data;
+  const auth = await requireManageGroupContext(groupId);
+  if ("errorResponse" in auth) return auth.errorResponse;
+
+  const [{ data: sessionRow }, { count: matchCount }, { count: paymentCount }] = await Promise.all([
+    auth.supabase
+      .from("sessions")
+      .select("status")
+      .eq("group_id", groupId)
+      .eq("id", sessionId)
+      .maybeSingle(),
+    auth.supabase
+      .from("matches")
+      .select("id", { count: "exact", head: true })
+      .eq("group_id", groupId)
+      .eq("session_id", sessionId),
+    auth.supabase
+      .from("court_payments")
+      .select("id", { count: "exact", head: true })
+      .eq("group_id", groupId)
+      .eq("session_id", sessionId),
+  ]);
+
+  if (!sessionRow) {
+    return apiError("Session not found.", 404);
+  }
+
+  const isDeletable = canDeleteSession(
+    {
+      status: sessionRow.status,
+      courtPayments: Array.from({ length: paymentCount ?? 0 }),
+    },
+    matchCount ?? 0,
+  );
+  if (!isDeletable) {
+    return apiError("Sessions with matches or recorded payments are kept as financial history.");
+  }
+
+  const { error } = await auth.supabase
+    .from("sessions")
+    .delete()
+    .eq("group_id", groupId)
+    .eq("id", sessionId);
+
+  if (error) {
+    return apiError(error.message);
+  }
+
+  return NextResponse.json({ ok: true });
+}

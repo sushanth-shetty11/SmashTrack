@@ -2,7 +2,7 @@ import { z } from "zod";
 import { splitCourtCost, type BadmintonSession } from "@/lib/finance";
 import { calculateBettingTransactions, type MatchRecord } from "@/lib/matches";
 
-export const bettingPaymentSchema = z.object({
+const bettingPaymentSchema = z.object({
   id: z.string().uuid(),
   fromPlayerId: z.string().uuid(),
   toPlayerId: z.string().uuid(),
@@ -115,4 +115,23 @@ export function getNetBettingSuggestions(matches: MatchRecord[], payments: Betti
 
 export function getCourtSuggestions(sessions: BadmintonSession[]) {
   return minimizeTransfers(getBalances(getCourtObligations(sessions)));
+}
+
+/** Sum court payments recorded from a specific attendee within one session. */
+export function getCourtPaidByPlayer(session: BadmintonSession, playerId: string): number {
+  return session.courtPayments
+    .filter((payment) => payment.fromPlayerId === playerId)
+    .reduce((sum, payment) => sum + payment.amountPaise, 0);
+}
+
+/** Compute total unpaid court reimbursements across the given sessions. */
+export function getCourtOutstandingPaise(sessions: BadmintonSession[]): number {
+  return getCourtObligations(sessions).reduce((sum, item) => sum + item.amountPaise, 0);
+}
+
+/** Compute total unpaid match betting balances across all negative player balances. */
+export function getBettingOutstandingPaise(balances: Map<string, number>): number {
+  return [...balances.values()]
+    .filter((balance) => balance < 0)
+    .reduce((sum, balance) => sum + Math.abs(balance), 0);
 }

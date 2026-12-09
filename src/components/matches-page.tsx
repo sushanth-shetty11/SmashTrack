@@ -2,26 +2,28 @@
 
 import { ArrowRight, ClipboardList, ShieldAlert, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { formatPaise } from "@/lib/finance";
+import { formatPaise, type BadmintonSession } from "@/lib/finance";
 import { calculateBettingTransactions, type MatchRecord } from "@/lib/matches";
-
-type Player = { id: string; name: string };
-type Session = { id: string; name: string; status: string };
+import type { Player } from "@/lib/players";
 
 export default function MatchesPage({
+  canManage,
   matches,
+  mode,
   players,
   sessions,
   onGoToSessions,
   onUpdateMatch,
   onDeleteMatch,
 }: {
+  canManage: boolean;
   matches: MatchRecord[];
+  mode: "local" | "supabase";
   players: Player[];
-  sessions: Session[];
+  sessions: BadmintonSession[];
   onGoToSessions: () => void;
-  onUpdateMatch: (match: MatchRecord) => boolean;
-  onDeleteMatch: (matchId: string) => boolean;
+  onUpdateMatch: (match: MatchRecord) => boolean | Promise<boolean>;
+  onDeleteMatch: (matchId: string) => boolean | Promise<boolean>;
 }) {
   const [filterSessionId, setFilterSessionId] = useState("all");
   const [filterPlayerId, setFilterPlayerId] = useState("all");
@@ -52,20 +54,20 @@ export default function MatchesPage({
     return ids.map(playerName).join(" + ");
   }
 
-  function correctWinner(match: MatchRecord, winningTeam: "A" | "B") {
-    if (match.status === "in_progress" || match.winningTeam === winningTeam) return;
+  async function correctWinner(match: MatchRecord, winningTeam: "A" | "B") {
+    if (!canManage || match.status === "in_progress" || match.winningTeam === winningTeam) return;
     if (!window.confirm(`Save Team ${winningTeam} as the winner? Match payments will be recalculated from the saved pairings.`)) return;
-    if (!onUpdateMatch({ ...match, winningTeam, status: "completed", updatedAt: new Date().toISOString() })) {
+    if (!(await onUpdateMatch({ ...match, winningTeam, status: "completed", updatedAt: new Date().toISOString() }))) {
       setError("The corrected result could not be saved.");
     } else {
       setError("");
     }
   }
 
-  function deleteMatch(match: MatchRecord) {
-    if (match.status === "in_progress") return;
+  async function deleteMatch(match: MatchRecord) {
+    if (!canManage || match.status === "in_progress") return;
     if (!window.confirm(`Delete match ${match.matchNumber}? Its match payments will be removed.`)) return;
-    if (!onDeleteMatch(match.id)) setError("The match could not be deleted.");
+    if (!(await onDeleteMatch(match.id))) setError("The match could not be deleted.");
     else setError("");
   }
 
@@ -78,7 +80,7 @@ export default function MatchesPage({
         <button className="button button-primary" onClick={onGoToSessions} type="button">Open sessions<ArrowRight size={14} /></button>
       </div>
 
-      <div className="local-notice" role="status"><ShieldAlert size={15} /><span><strong>Local development mode.</strong> Match records and result corrections are stored only in this browser.</span></div>
+      {mode === "local" && <div className="local-notice" role="status"><ShieldAlert size={15} /><span><strong>Local development mode.</strong> Match records and result corrections are stored only in this browser.</span></div>}
 
       <section className="match-session-cta">
         <div><span className="quick-icon"><ClipboardList size={16} /></span><div><h2>Matches belong to a session</h2><p>Confirm attendance and teams in the session workflow before each match starts.</p></div></div>
@@ -119,7 +121,7 @@ export default function MatchesPage({
                         || (item.fromPlayerId === pair.playerBId && item.toPlayerId === pair.playerAId));
                       return <div className="history-pair" key={pair.id}><span>{playerName(pair.playerAId)} vs {playerName(pair.playerBId)}</span><strong>{formatPaise(pair.amountPaise)}</strong>{transaction ? <small className="transfer-copy" aria-label={`${playerName(transaction.fromPlayerId)} pays ${playerName(transaction.toPlayerId)}`}>{playerName(transaction.fromPlayerId)} → {playerName(transaction.toPlayerId)}</small> : <small>{match.status === "in_progress" ? "Result not recorded" : "No payment created"}</small>}</div>;
                     })}</div>
-                    <div className="history-actions"><span>Transactions are derived from these saved pairs.</span>{match.status === "abandoned" && <><button className="text-action" onClick={() => correctWinner(match, "A")} type="button">Team A won</button><button className="text-action" onClick={() => correctWinner(match, "B")} type="button">Team B won</button></>}{match.status === "completed" && <button className="text-action" onClick={() => correctWinner(match, match.winningTeam === "A" ? "B" : "A")} type="button">Correct winner</button>}{match.status !== "in_progress" && <button className="text-action danger-action" onClick={() => deleteMatch(match)} type="button"><X size={12} />Delete match</button>}</div>
+                    <div className="history-actions"><span>Transactions are derived from these saved pairs.</span>{canManage && match.status === "abandoned" && <><button className="text-action" onClick={() => correctWinner(match, "A")} type="button">Team A won</button><button className="text-action" onClick={() => correctWinner(match, "B")} type="button">Team B won</button></>}{canManage && match.status === "completed" && <button className="text-action" onClick={() => correctWinner(match, match.winningTeam === "A" ? "B" : "A")} type="button">Correct winner</button>}{canManage && match.status !== "in_progress" && <button className="text-action danger-action" onClick={() => deleteMatch(match)} type="button"><X size={12} />Delete match</button>}</div>
                   </div>
                 </details>
               );

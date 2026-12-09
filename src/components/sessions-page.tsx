@@ -1,0 +1,257 @@
+"use client";
+
+import { ArrowRight, CalendarDays, Check, CirclePlus, Pencil, ShieldAlert, Trash2, X } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import SessionWorkflow from "@/components/session-workflow";
+import {
+  canDeleteSession,
+  formatPaise,
+  formatSessionDate,
+  paiseToRupeeInput,
+  parseRupeesToPaise,
+  splitCourtCost,
+  type BadmintonSession,
+  type SessionStatus,
+} from "@/lib/finance";
+import type { MatchRecord } from "@/lib/matches";
+import { getPlayerInitials, type Player } from "@/lib/players";
+import { getCourtPaidByPlayer } from "@/lib/settlement";
+
+export default function SessionsPage({
+  activePlayers,
+  canManage,
+  matches,
+  mode,
+  onAddPlayer,
+  onDeleteSession,
+  onCreateSession,
+  onEditSession,
+  onEditPlayer,
+  onRequestDeletePlayer,
+  onEndSession,
+  onRecordCourtPayment,
+  onResolveMatch,
+  onSelectSession,
+  onSaveSession,
+  onStartMatch,
+  onUpdateStatus,
+  players,
+  selectedSessionId,
+  sessions,
+}: {
+  activePlayers: Player[];
+  canManage: boolean;
+  matches: MatchRecord[];
+  mode: "local" | "supabase";
+  onAddPlayer: () => void;
+  onDeleteSession: (sessionId: string) => boolean | Promise<boolean>;
+  onCreateSession: () => void;
+  onEditSession: (session: BadmintonSession) => void;
+  onEditPlayer: (player: Player) => void;
+  onRequestDeletePlayer: (player: Player) => void;
+  onEndSession: (sessionId: string) => boolean | Promise<boolean>;
+  onRecordCourtPayment: (sessionId: string, fromPlayerId: string, amountPaise: number) => boolean | Promise<boolean>;
+  onResolveMatch: (sessionId: string, match: MatchRecord) => boolean | Promise<boolean>;
+  onSelectSession: (sessionId: string | null) => void;
+  onSaveSession: (session: BadmintonSession) => boolean | Promise<boolean>;
+  onStartMatch: (sessionId: string, match: MatchRecord) => boolean | Promise<boolean>;
+  onUpdateStatus: (sessionId: string, status: SessionStatus) => boolean | Promise<boolean>;
+  players: Player[];
+  selectedSessionId: string | null;
+  sessions: BadmintonSession[];
+}) {
+  const [error, setError] = useState("");
+  const [paymentTarget, setPaymentTarget] = useState<{ sessionId: string; playerId: string; duePaise: number } | null>(null);
+  const [paymentAmount, setPaymentAmount] = useState("");
+  const [paymentError, setPaymentError] = useState("");
+
+  async function changeStatus(session: BadmintonSession, status: SessionStatus) {
+    if (status === "cancelled" && !window.confirm("Cancel this session? Its expense records will remain available.")) return;
+    if (!(await onUpdateStatus(session.id, status))) setError("The session status could not be saved.");
+  }
+
+  async function requestDeleteSession(session: BadmintonSession) {
+    const relatedMatchCount = matches.filter((match) => match.sessionId === session.id).length;
+    if (!canDeleteSession(session, relatedMatchCount)) {
+      setError("Sessions with matches or recorded payments are kept as financial history.");
+      return;
+    }
+    if (!window.confirm(`Permanently delete “${session.name}”? This cannot be undone.`)) return;
+    if (!(await onDeleteSession(session.id))) setError("The session could not be deleted.");
+    else setError("");
+  }
+
+  function openPayment(sessionId: string, playerId: string, duePaise: number) {
+    setPaymentTarget({ sessionId, playerId, duePaise });
+    setPaymentAmount(paiseToRupeeInput(duePaise));
+    setPaymentError("");
+  }
+
+  async function savePayment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!paymentTarget) return;
+    const amountPaise = parseRupeesToPaise(paymentAmount);
+    if (amountPaise === null || amountPaise <= 0 || amountPaise > paymentTarget.duePaise) {
+      setPaymentError("Enter an amount greater than ₹0 and no more than the remaining share.");
+      return;
+    }
+    if (!(await onRecordCourtPayment(paymentTarget.sessionId, paymentTarget.playerId, amountPaise))) {
+      setPaymentError("This payment could not be recorded. Refresh the session and try again.");
+      return;
+    }
+    setPaymentTarget(null);
+  }
+
+  const orderedSessions = [...sessions].sort((a, b) =>
+    `${b.sessionDate}T${b.startTime}`.localeCompare(`${a.sessionDate}T${a.startTime}`));
+  const selectedSession = sessions.find((session) => session.id === selectedSessionId);
+
+  if (selectedSession) {
+    return (
+      <SessionWorkflow
+        key={selectedSession.id}
+        canManage={canManage}
+        matches={matches.filter((match) => match.sessionId === selectedSession.id)}
+        onAddPlayer={onAddPlayer}
+        onBack={() => onSelectSession(null)}
+        onEditPlayer={onEditPlayer}
+        onRequestDeletePlayer={onRequestDeletePlayer}
+        onEndSession={onEndSession}
+        onResolveMatch={onResolveMatch}
+        onStartMatch={onStartMatch}
+        onUpdateSession={onSaveSession}
+        players={players}
+        session={selectedSession}
+      />
+    );
+  }
+
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <p className="eyebrow">COURT BOOKINGS & ATTENDANCE</p>
+          <h1>Sessions</h1>
+          <p>Set the court, invite the group, split the cost. History with matches or payments is preserved.</p>
+        </div>
+        {canManage && <button className="button button-primary" onClick={onCreateSession} type="button"><CirclePlus size={15} />New session</button>}
+      </div>
+
+      {mode === "local" && (
+        <div className="local-notice" role="status">
+          <ShieldAlert size={15} />
+          <span><strong>Local development mode.</strong> Sessions and payment entries are stored only in this browser.</span>
+        </div>
+      )}
+      {error && <p className="form-error" role="alert">{error}</p>}
+
+      {sessions.length === 0 && (
+        <div className="empty-state session-empty">
+          <CalendarDays size={20} />
+          <strong>{activePlayers.length === 0 ? "Start with a court booking" : "No sessions booked yet"}</strong>
+          <p>{activePlayers.length === 0
+            ? "Enter the court booker’s name first. If they’re new, they’ll be added to your player list."
+            : "Create a session to set the court cost, choose attendees, and calculate each person’s share."}</p>
+          {canManage && <button className="button button-primary" onClick={onCreateSession} type="button"><CirclePlus size={15} />Create first session</button>}
+        </div>
+      )}
+
+      <div className="sessions-list">
+        {orderedSessions.map((session) => {
+          const shares = splitCourtCost(session.courtCostPaise, session.playerIds);
+          const booker = players.find((player) => player.id === session.bookedByPlayerId);
+          const amountReceived = session.courtPayments.reduce((sum, payment) => sum + payment.amountPaise, 0);
+          const amountToReceive = session.playerIds
+            .filter((id) => id !== session.bookedByPlayerId)
+            .reduce((sum, id) => sum + (shares[id] ?? 0), 0);
+
+          return (
+            <article className="session-card" key={session.id}>
+              <div className="session-card-header">
+                <div>
+                  <div className="session-title-line">
+                    <h2>{session.name}</h2>
+                    <span className={`session-status status-${session.status}`}>{session.status === "active" ? "In progress" : session.status}</span>
+                  </div>
+                  <p>{formatSessionDate(session.sessionDate)} · {session.startTime}–{session.endTime}</p>
+                </div>
+                {canManage && session.status === "scheduled" && (
+                  <button className="button button-secondary" onClick={() => onEditSession(session)} type="button"><Pencil size={14} />Edit</button>
+                )}
+              </div>
+
+              <div className="session-metrics">
+                <div><span>Court cost</span><strong>{formatPaise(session.courtCostPaise)}</strong></div>
+                <div><span>Attending</span><strong>{session.playerIds.length} players</strong></div>
+                <div><span>Default match amount</span><strong>{formatPaise(session.defaultBetPaise)}</strong></div>
+                <div><span>Paid by</span><strong>{booker?.name ?? "Unknown player"}</strong></div>
+              </div>
+
+              <div className="court-ledger">
+                <div className="court-ledger-heading">
+                  <div><h3>Court expense split</h3><span>{formatPaise(amountReceived)} of {formatPaise(amountToReceive)} received by {booker?.name ?? "the booker"}</span></div>
+                  <span className="court-share-total">{formatPaise(session.courtCostPaise)} total</span>
+                </div>
+                <div className="court-rows">
+                  {session.playerIds.map((playerId) => {
+                    const player = players.find((item) => item.id === playerId);
+                    const sharePaise = shares[playerId] ?? 0;
+                    const paidPaise = getCourtPaidByPlayer(session, playerId);
+                    const isBooker = playerId === session.bookedByPlayerId;
+                    const duePaise = Math.max(0, sharePaise - paidPaise);
+                    const isSettled = isBooker || duePaise === 0;
+                    return (
+                      <div className="court-row" key={playerId}>
+                        <span className="player-avatar">{player ? getPlayerInitials(player.name) : "?"}</span>
+                        <span className="court-player-copy"><strong>{player?.name ?? "Removed player"}</strong><span>Share {formatPaise(sharePaise)}{isBooker ? " · paid upfront" : ""}</span></span>
+                        <span className={`court-payment-status${isSettled ? " paid" : paidPaise ? " partial" : ""}`}>
+                          {isBooker ? "Booker" : duePaise === 0 ? "Paid" : paidPaise > 0 ? `${formatPaise(paidPaise)} paid` : "Unpaid"}
+                        </span>
+                        {canManage && !isBooker && duePaise > 0 && (
+                          <button className="text-action" onClick={() => openPayment(session.id, playerId, duePaise)} type="button">Record payment</button>
+                        )}
+                        {!isBooker && duePaise === 0 && paidPaise > 0 && <span className="court-due">Settled</span>}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="session-card-footer">
+                <span>{session.playerIds.length} attending · {session.status === "scheduled" ? "Not started" : session.status === "active" ? "Changes locked" : "Session closed"}</span>
+                <div>
+                  {canManage && session.status === "scheduled" && <button className="text-action" onClick={() => changeStatus(session, "cancelled")} type="button">Cancel session</button>}
+                  {canManage && canDeleteSession(session, matches.filter((match) => match.sessionId === session.id).length) && <button aria-label={`Delete ${session.name}`} className="icon-button delete-session-button" onClick={() => requestDeleteSession(session)} title="Delete session" type="button"><Trash2 size={15} /></button>}
+                  {session.status !== "cancelled" && (canManage || session.status === "completed") && <button className="button button-primary" onClick={() => onSelectSession(session.id)} type="button">{session.status === "completed" ? "View summary" : session.status === "active" ? "Open live session" : "Continue setup"}<ArrowRight size={14} /></button>}
+                </div>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+
+      {paymentTarget && (
+        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setPaymentTarget(null); }}>
+          <section aria-labelledby="payment-dialog-title" aria-modal="true" className="modal" role="dialog">
+            <div className="modal-heading">
+              <div><h2 id="payment-dialog-title">Record court payment</h2><p>Enter the amount actually received. This will be added to the payment history.</p></div>
+              <button aria-label="Close dialog" className="icon-button" onClick={() => setPaymentTarget(null)} type="button"><X size={17} /></button>
+            </div>
+            <form onSubmit={savePayment}>
+              <div className="field">
+                <label htmlFor="court-payment-amount">Amount received (₹)</label>
+                <input autoFocus id="court-payment-amount" inputMode="decimal" onChange={(event) => setPaymentAmount(event.target.value)} value={paymentAmount} />
+                <span className="field-hint">Remaining share: {formatPaise(paymentTarget.duePaise)}</span>
+              </div>
+              {paymentError && <p className="form-error" role="alert">{paymentError}</p>}
+              <div className="modal-actions">
+                <button className="button button-secondary" onClick={() => setPaymentTarget(null)} type="button">Cancel</button>
+                <button className="button button-primary" type="submit"><Check size={15} />Confirm payment</button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+    </>
+  );
+}

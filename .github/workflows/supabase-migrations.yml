@@ -46,4 +46,4 @@ jobs:
           fi
 
           supabase link --project-ref "$SUPABASE_PROJECT_ID"
-          supabase db push --yes
+          supabase db push --remote --yes

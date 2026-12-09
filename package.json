@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "tsx --test src/lib/finance.test.ts src/lib/matches.test.ts src/lib/settlement.test.ts src/lib/statistics.test.ts",
-    "db:push": "npx supabase db push"
+    "db:push": "npx supabase db push --remote"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

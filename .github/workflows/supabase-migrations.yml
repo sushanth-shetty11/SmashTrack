@@ -5,7 +5,8 @@ on:
     branches:
       - main
     paths:
-      - "supabase/migrations/**"
+      - "supabase/**"
+      - ".github/workflows/supabase-migrations.yml"
   workflow_dispatch:
 
 concurrency:
@@ -35,4 +36,4 @@ jobs:
             exit 1
           fi
           supabase link --project-ref "$SUPABASE_PROJECT_ID" --password "$SUPABASE_DB_PASSWORD"
-          supabase db push
+          supabase db push --yes

@@ -4,10 +4,13 @@ import { ArrowRight, KeyRound, Mail, UserPlus } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Brand } from "@/components/ui-primitives";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import type { SupabaseConfig } from "@/lib/supabase/config";
 
 export default function AuthScreen({
+  supabaseConfig,
   onAuthenticated,
 }: {
+  supabaseConfig: SupabaseConfig | null;
   onAuthenticated: () => Promise<void>;
 }) {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
@@ -30,7 +33,7 @@ export default function AuthScreen({
 
     setBusy(true);
     try {
-      const supabase = createSupabaseBrowserClient();
+      const supabase = createSupabaseBrowserClient(supabaseConfig);
       if (mode === "signin") {
         const { error: signInError } = await supabase.auth.signInWithPassword({
           email: trimmedEmail,

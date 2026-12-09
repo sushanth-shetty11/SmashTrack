@@ -35,6 +35,7 @@ export type WorkspaceData = {
 
 export type WorkspaceBootstrap = {
   mode: "local" | "supabase";
+  supabaseConfig: { url: string; anonKey: string } | null;
   user: AuthUser | null;
   groups: GroupSummary[];
   activeGroup: GroupSummary | null;

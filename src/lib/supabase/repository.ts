@@ -3,7 +3,7 @@ import type { BadmintonSession } from "@/lib/finance";
 import type { MatchRecord } from "@/lib/matches";
 import type { Player } from "@/lib/players";
 import type { BettingPayment } from "@/lib/settlement";
-import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { getSupabaseConfig, isSupabaseConfigured } from "@/lib/supabase/config";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import {
   emptyWorkspaceData,
@@ -316,9 +316,11 @@ export async function loadGroupWorkspaceData(
 }
 
 export async function getWorkspaceBootstrap(requestedGroupId?: string | null): Promise<WorkspaceBootstrap> {
-  if (!isSupabaseConfigured()) {
+  const supabaseConfig = getSupabaseConfig();
+  if (!supabaseConfig || !isSupabaseConfigured()) {
     return {
       mode: "local",
+      supabaseConfig: null,
       user: null,
       groups: [],
       activeGroup: null,
@@ -331,6 +333,7 @@ export async function getWorkspaceBootstrap(requestedGroupId?: string | null): P
   if (userError || !userData.user) {
     return {
       mode: "supabase",
+      supabaseConfig,
       user: null,
       groups: [],
       activeGroup: null,
@@ -354,6 +357,7 @@ export async function getWorkspaceBootstrap(requestedGroupId?: string | null): P
   if (!activeGroup) {
     return {
       mode: "supabase",
+      supabaseConfig,
       user,
       groups,
       activeGroup: null,
@@ -364,6 +368,7 @@ export async function getWorkspaceBootstrap(requestedGroupId?: string | null): P
   const data = await loadGroupWorkspaceData(supabase, activeGroup.id);
   return {
     mode: "supabase",
+    supabaseConfig,
     user,
     groups,
     activeGroup,
@@ -389,25 +394,11 @@ export async function requireAuthenticatedContext() {
   return { supabase, user: data.user };
 }
 
-export async function requireManageGroupContext(groupId: string) {
-  const auth = await requireAuthenticatedContext();
-  if ("errorResponse" in auth) return auth;
-
-  const { data: member, error } = await auth.supabase
-    .from("group_members")
-    .select("role")
-    .eq("group_id", groupId)
-    .eq("user_id", auth.user.id)
-    .maybeSingle();
-
-  if (error) {
-    return { errorResponse: NextResponse.json({ error: error.message }, { status: 400 }) };
-  }
-  if (!member || (member.role !== "organizer" && member.role !== "recorder")) {
-    return { errorResponse: NextResponse.json({ error: "Organizer or recorder permission required." }, { status: 403 }) };
-  }
-
-  return auth;
+export async function requireManageGroupContext(_groupId: string) {
+  // Postgres RLS policies and RPCs enforce can_manage_group(group_id) for the authenticated user,
+  // avoiding an extra group_members roundtrip on every mutation.
+  void _groupId;
+  return requireAuthenticatedContext();
 }
 
 export function apiError(message: string, status = 400) {

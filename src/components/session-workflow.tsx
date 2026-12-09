@@ -206,9 +206,15 @@ export default function SessionWorkflow({
 
   function setBetAmountValue(value: string) {
     setBetAmount(value);
-    const amountPaise = parseRupeesToPaise(value);
-    if (amountPaise === null) return;
-    updateSession({ draftBettingPairs: session.draftBettingPairs.map((pair) => ({ ...pair, amountPaise })) });
+  }
+
+  function commitBetAmountDraft() {
+    const amountPaise = parseRupeesToPaise(betAmount);
+    if (amountPaise === null || session.draftBettingPairs.length === 0) return;
+    if (session.draftBettingPairs.every((pair) => pair.amountPaise === amountPaise)) return;
+    void updateSession({
+      draftBettingPairs: session.draftBettingPairs.map((pair) => ({ ...pair, amountPaise })),
+    });
   }
 
   async function startMatch() {
@@ -331,7 +337,7 @@ export default function SessionWorkflow({
         <section className="workflow-panel">
           <div className="workflow-panel-heading"><div><p className="eyebrow">STEP 4 · MATCH {nextMatchNumber}</p><h2>Confirm player pairings</h2><p>Each player is paired with one opponent. Set the amount for each pairing.</p></div><button className="button button-secondary" onClick={() => updateSession({ workflowStep: "teams", draftBettingPairs: [] })} type="button"><Pencil size={14} />Change teams</button></div>
           <div className="workflow-match-teams"><div className="workflow-team-summary team-a"><span>TEAM A</span>{teamA.map((id) => <strong key={id}>{playerName(id)}</strong>)}</div><span className="workflow-versus">vs</span><div className="workflow-team-summary team-b"><span>TEAM B</span>{teamB.map((id) => <strong key={id}>{playerName(id)}</strong>)}</div></div>
-          <div className="field workflow-bet-field"><label htmlFor="workflow-bet-amount">Amount per pairing (₹)</label><input id="workflow-bet-amount" inputMode="decimal" onChange={(event) => setBetAmountValue(event.target.value)} value={betAmount} /><span className="field-hint">Starts from the session default of {formatPaise(session.defaultBetPaise)}. Change it for this match if needed.</span></div>
+          <div className="field workflow-bet-field"><label htmlFor="workflow-bet-amount">Amount per pairing (₹)</label><input id="workflow-bet-amount" inputMode="decimal" onBlur={commitBetAmountDraft} onChange={(event) => setBetAmountValue(event.target.value)} value={betAmount} /><span className="field-hint">Starts from the session default of {formatPaise(session.defaultBetPaise)}. Change it for this match if needed.</span></div>
           <div className="workflow-pairings-heading"><div><h3>Player pairings</h3><span>Check who is paired together. The amount is tracked for each pair.</span></div><button className="text-action" onClick={swapPairings} type="button"><RotateCcw size={13} />Swap opponents</button></div>
           <div className="workflow-pairing-list">{session.draftBettingPairs.map((pair, index) => (
             <div className="workflow-pairing-row" key={pair.id}>

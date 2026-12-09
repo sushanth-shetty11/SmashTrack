@@ -4,6 +4,7 @@ import { playerFormSchema } from "@/lib/players";
 import { apiError, mapPlayerRow, requireManageGroupContext } from "@/lib/supabase/repository";
 
 const createPlayerSchema = playerFormSchema.extend({
+  id: z.string().uuid().optional(),
   groupId: z.string().uuid(),
 });
 
@@ -19,6 +20,7 @@ export async function POST(request: Request) {
   const { data, error } = await auth.supabase
     .from("players")
     .insert({
+      ...(parsed.data.id ? { id: parsed.data.id } : {}),
       group_id: parsed.data.groupId,
       name: parsed.data.name,
       skill_rating: parsed.data.skillRating,

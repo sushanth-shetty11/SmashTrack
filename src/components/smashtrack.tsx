@@ -10,7 +10,7 @@ import {
   UsersRound,
   type LucideIcon,
 } from "lucide-react";
-import { useMemo, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import AuthScreen from "@/components/auth-screen";
 import DashboardPage from "@/components/dashboard-page";
 import GroupOnboarding from "@/components/group-onboarding";
@@ -48,7 +48,7 @@ import {
   sessionsStore,
 } from "@/lib/stores";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
-import type { GroupRole, GroupSummary, WorkspaceBootstrap } from "@/lib/workspace-types";
+import type { GroupRole, GroupSummary, WorkspaceBootstrap, WorkspaceData } from "@/lib/workspace-types";
 
 const primaryNavigation: { id: Exclude<Section, "settings">; label: string; icon: LucideIcon }[] = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -80,6 +80,8 @@ async function apiJson<T>(url: string, init: RequestInit): Promise<{ ok: true; d
 export default function SmashTrack({ initialBootstrap }: { initialBootstrap: WorkspaceBootstrap }) {
   const [bootstrap, setBootstrap] = useState<WorkspaceBootstrap>(initialBootstrap);
   const [showGroupSetup, setShowGroupSetup] = useState(false);
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const localPlayers = useSyncExternalStore(playersStore.subscribe, playersStore.getSnapshot, playersStore.getServerSnapshot);
   const localSessions = useSyncExternalStore(sessionsStore.subscribe, sessionsStore.getSnapshot, sessionsStore.getServerSnapshot);
@@ -120,6 +122,15 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
   const [sessionBookerName, setSessionBookerName] = useState("");
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (pendingSyncCount === 0) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [pendingSyncCount]);
+
   const activePlayers = useMemo(() => players.filter((player) => player.isActive), [players]);
   const filteredPlayers = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
@@ -132,6 +143,13 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     ? "Settings"
     : primaryNavigation.find((item) => item.id === section)?.label ?? "Dashboard";
 
+  function patchWorkspaceData(updater: (current: WorkspaceData) => WorkspaceData) {
+    setBootstrap((current) => ({
+      ...current,
+      data: updater(current.data),
+    }));
+  }
+
   async function refreshWorkspace(targetGroupId?: string | null) {
     const query = targetGroupId ? `?groupId=${encodeURIComponent(targetGroupId)}` : "";
     const response = await fetch(`/api/workspace${query}`, { cache: "no-store" });
@@ -141,9 +159,32 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     return true;
   }
 
+  /** Serialize background Supabase mutations in strict FIFO order so dependent inserts/updates never race. */
+  function queueGroupSync(groupId: string, task: () => Promise<{ ok: true } | { ok: false; error: string }>) {
+    setPendingSyncCount((count) => count + 1);
+    syncQueueRef.current = syncQueueRef.current
+      .then(async () => {
+        const result = await task();
+        if (!result.ok) {
+          setStorageError(result.error);
+          await refreshWorkspace(groupId);
+        } else {
+          setStorageError("");
+        }
+      })
+      .catch(async () => {
+        setStorageError("Could not sync changes. Restoring latest group data.");
+        await refreshWorkspace(groupId);
+      })
+      .finally(() => {
+        setPendingSyncCount((count) => Math.max(0, count - 1));
+      });
+  }
+
   async function handleSignOut() {
     if (!isSupabaseMode) return;
-    const supabase = createSupabaseBrowserClient();
+    await syncQueueRef.current;
+    const supabase = createSupabaseBrowserClient(bootstrap.supabaseConfig);
     await supabase.auth.signOut();
     setSelectedSessionId(null);
     setShowGroupSetup(false);
@@ -159,12 +200,18 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
   }
 
   async function handleSelectGroup(groupId: string) {
+    await syncQueueRef.current;
     setSelectedSessionId(null);
     await refreshWorkspace(groupId);
   }
 
   if (isSupabaseMode && !bootstrap.user) {
-    return <AuthScreen onAuthenticated={async () => { await refreshWorkspace(null); }} />;
+    return (
+      <AuthScreen
+        onAuthenticated={async () => { await refreshWorkspace(null); }}
+        supabaseConfig={bootstrap.supabaseConfig}
+      />
+    );
   }
 
   if (isSupabaseMode && bootstrap.user && (!activeGroup || showGroupSetup)) {
@@ -198,7 +245,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     setIsPlayerDialogOpen(true);
   }
 
-  async function savePlayer(event: FormEvent<HTMLFormElement>) {
+  function savePlayer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const result = playerFormSchema.safeParse({ name: playerName, skillRating });
     if (!result.success) {
@@ -207,31 +254,46 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     }
 
     if (isSupabaseMode && activeGroup) {
-      const response = editingPlayerId
-        ? await apiJson<{ player: Player }>(`/api/players/${editingPlayerId}`, {
+      const groupId = activeGroup.id;
+      const targetPlayerId = editingPlayerId;
+      if (targetPlayerId) {
+        patchWorkspaceData((data) => ({
+          ...data,
+          players: data.players.map((player) => player.id === targetPlayerId
+            ? { ...player, name: result.data.name, skillRating: result.data.skillRating, isActive: playerIsActive }
+            : player),
+        }));
+        queueGroupSync(groupId, () => apiJson(`/api/players/${targetPlayerId}`, {
           method: "PATCH",
           body: JSON.stringify({
-            groupId: activeGroup.id,
+            groupId,
             name: result.data.name,
             skillRating: result.data.skillRating,
             isActive: playerIsActive,
           }),
-        })
-        : await apiJson<{ player: Player }>("/api/players", {
+        }));
+      } else {
+        const newPlayer: Player = {
+          id: crypto.randomUUID(),
+          name: result.data.name,
+          skillRating: result.data.skillRating,
+          isActive: true,
+          createdAt: new Date().toISOString(),
+        };
+        patchWorkspaceData((data) => ({
+          ...data,
+          players: [...data.players, newPlayer],
+        }));
+        queueGroupSync(groupId, () => apiJson("/api/players", {
           method: "POST",
           body: JSON.stringify({
-            groupId: activeGroup.id,
-            name: result.data.name,
-            skillRating: result.data.skillRating,
+            id: newPlayer.id,
+            groupId,
+            name: newPlayer.name,
+            skillRating: newPlayer.skillRating,
           }),
-        });
-
-      if (!response.ok) {
-        setFormError(response.error);
-        return;
+        }));
       }
-      await refreshWorkspace(activeGroup.id);
-      setStorageError("");
       setIsPlayerDialogOpen(false);
       return;
     }
@@ -291,30 +353,50 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     setPlayerDeleteError("");
   }
 
-  async function confirmDeletePlayer() {
+  function confirmDeletePlayer() {
     if (!playerPendingDeletion || playerDeleteBlocker) return;
+    const targetPlayer = playerPendingDeletion;
 
     if (isSupabaseMode && activeGroup) {
-      const response = await apiJson<{ mode: "deleted" | "archived" }>(`/api/players/${playerPendingDeletion.id}`, {
+      const groupId = activeGroup.id;
+      const hasHistory = sessions.some((session) =>
+        session.status !== "scheduled" && session.playerIds.includes(targetPlayer.id))
+        || matches.some((match) => [...match.teamAPlayerIds, ...match.teamBPlayerIds].includes(targetPlayer.id));
+
+      patchWorkspaceData((data) => ({
+        ...data,
+        sessions: data.sessions.map((session) => {
+          if (session.status !== "scheduled" || session.bookedByPlayerId === targetPlayer.id
+            || !session.playerIds.includes(targetPlayer.id)) return session;
+          return {
+            ...session,
+            playerIds: session.playerIds.filter((playerId) => playerId !== targetPlayer.id),
+            playersConfirmed: false,
+            workflowStep: "players" as const,
+            draftTeamAPlayerIds: [],
+            draftTeamBPlayerIds: [],
+            draftBettingPairs: [],
+          };
+        }),
+        players: hasHistory
+          ? data.players.map((player) => player.id === targetPlayer.id ? { ...player, isActive: false } : player)
+          : data.players.filter((player) => player.id !== targetPlayer.id),
+      }));
+
+      queueGroupSync(groupId, () => apiJson(`/api/players/${targetPlayer.id}`, {
         method: "DELETE",
-        body: JSON.stringify({ groupId: activeGroup.id }),
-      });
-      if (!response.ok) {
-        setPlayerDeleteError(response.error);
-        return;
-      }
-      await refreshWorkspace(activeGroup.id);
-      setStorageError("");
+        body: JSON.stringify({ groupId }),
+      }));
       clearDeletePlayerDialog();
       return;
     }
 
     const nextSessions = sessionsSchema.safeParse(sessions.map((session) => {
-      if (session.status !== "scheduled" || session.bookedByPlayerId === playerPendingDeletion.id
-        || !session.playerIds.includes(playerPendingDeletion.id)) return session;
+      if (session.status !== "scheduled" || session.bookedByPlayerId === targetPlayer.id
+        || !session.playerIds.includes(targetPlayer.id)) return session;
       return {
         ...session,
-        playerIds: session.playerIds.filter((playerId) => playerId !== playerPendingDeletion.id),
+        playerIds: session.playerIds.filter((playerId) => playerId !== targetPlayer.id),
         playersConfirmed: false,
         workflowStep: "players" as const,
         draftTeamAPlayerIds: [],
@@ -329,7 +411,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
 
     try {
       sessionsStore.update(() => nextSessions.data);
-      playersStore.update((current) => current.filter((player) => player.id !== playerPendingDeletion.id));
+      playersStore.update((current) => current.filter((player) => player.id !== targetPlayer.id));
       setStorageError("");
       clearDeletePlayerDialog();
     } catch {
@@ -392,7 +474,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     } : current);
   }
 
-  async function continueWithSessionBooker(event: FormEvent<HTMLFormElement>) {
+  function continueWithSessionBooker(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const result = playerFormSchema.safeParse({ name: sessionBookerName, skillRating: 1 });
     if (!result.success) {
@@ -404,46 +486,43 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     const existingPlayer = players.find((player) =>
       player.name.trim().toLocaleLowerCase() === normalizedName);
 
-    let bookerId = existingPlayer?.id;
+    const booker: Player = existingPlayer
+      ? { ...existingPlayer, isActive: true }
+      : {
+        id: crypto.randomUUID(),
+        name: result.data.name,
+        skillRating: 1,
+        isActive: true,
+        createdAt: new Date().toISOString(),
+      };
 
     if (isSupabaseMode && activeGroup) {
+      const groupId = activeGroup.id;
       if (existingPlayer && !existingPlayer.isActive) {
-        const res = await apiJson<{ player: Player }>(`/api/players/${existingPlayer.id}`, {
+        patchWorkspaceData((data) => ({
+          ...data,
+          players: data.players.map((player) => player.id === existingPlayer.id ? booker : player),
+        }));
+        queueGroupSync(groupId, () => apiJson(`/api/players/${existingPlayer.id}`, {
           method: "PATCH",
-          body: JSON.stringify({ groupId: activeGroup.id, isActive: true }),
-        });
-        if (!res.ok) {
-          setSessionEditorError(res.error);
-          return;
-        }
-        await refreshWorkspace(activeGroup.id);
+          body: JSON.stringify({ groupId, isActive: true }),
+        }));
       } else if (!existingPlayer) {
-        const res = await apiJson<{ player: Player }>("/api/players", {
+        patchWorkspaceData((data) => ({
+          ...data,
+          players: [...data.players, booker],
+        }));
+        queueGroupSync(groupId, () => apiJson("/api/players", {
           method: "POST",
           body: JSON.stringify({
-            groupId: activeGroup.id,
-            name: result.data.name,
-            skillRating: 1,
+            id: booker.id,
+            groupId,
+            name: booker.name,
+            skillRating: booker.skillRating,
           }),
-        });
-        if (!res.ok) {
-          setSessionEditorError(res.error);
-          return;
-        }
-        bookerId = res.data.player.id;
-        await refreshWorkspace(activeGroup.id);
+        }));
       }
     } else {
-      const booker: Player = existingPlayer
-        ? { ...existingPlayer, isActive: true }
-        : {
-          id: crypto.randomUUID(),
-          name: result.data.name,
-          skillRating: 1,
-          isActive: true,
-          createdAt: new Date().toISOString(),
-        };
-      bookerId = booker.id;
       try {
         if (existingPlayer && !existingPlayer.isActive) {
           playersStore.update((current) => current.map((player) =>
@@ -459,17 +538,12 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
       }
     }
 
-    if (!bookerId) {
-      setSessionEditorError("Could not identify the court booker.");
-      return;
-    }
-
-    setSessionEditorDraft(createSessionDraft(bookerId));
+    setSessionEditorDraft(createSessionDraft(booker.id));
     setSessionEditorStep("details");
     setSessionEditorError("");
   }
 
-  async function saveSessionEditor(event: FormEvent<HTMLFormElement>) {
+  function saveSessionEditor(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!sessionEditorDraft) return;
     const draft = sessionEditorDraft;
@@ -515,7 +589,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
       courtPayments: editingSession?.courtPayments ?? [],
       createdAt: editingSession?.createdAt ?? new Date().toISOString(),
     };
-    if (!(await saveSession(nextSession))) {
+    if (!saveSession(nextSession)) {
       setSessionEditorError("The session could not be saved. Check the details and try again.");
       return;
     }
@@ -525,7 +599,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     setSection("sessions");
   }
 
-  async function saveSession(session: BadmintonSession): Promise<boolean> {
+  function saveSession(session: BadmintonSession): boolean {
     if (!canManage) return false;
     const isExisting = sessions.some((current) => current.id === session.id);
     const result = sessionsSchema.safeParse(
@@ -536,17 +610,22 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     if (!result.success) return false;
 
     if (isSupabaseMode && activeGroup) {
-      const res = isExisting
-        ? await apiJson<{ id: string }>(`/api/sessions/${session.id}`, {
+      const groupId = activeGroup.id;
+      patchWorkspaceData((data) => ({
+        ...data,
+        sessions: data.sessions.some((current) => current.id === session.id)
+          ? data.sessions.map((current) => current.id === session.id ? session : current)
+          : [...data.sessions, session],
+      }));
+      queueGroupSync(groupId, () => isExisting
+        ? apiJson(`/api/sessions/${session.id}`, {
           method: "PATCH",
-          body: JSON.stringify({ groupId: activeGroup.id, session }),
+          body: JSON.stringify({ groupId, session }),
         })
-        : await apiJson<{ id: string }>("/api/sessions", {
+        : apiJson("/api/sessions", {
           method: "POST",
-          body: JSON.stringify({ groupId: activeGroup.id, session }),
-        });
-      if (!res.ok) return false;
-      await refreshWorkspace(activeGroup.id);
+          body: JSON.stringify({ groupId, session }),
+        }));
       return true;
     }
 
@@ -558,25 +637,28 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     }
   }
 
-  async function updateSessionStatus(sessionId: string, status: SessionStatus): Promise<boolean> {
+  function updateSessionStatus(sessionId: string, status: SessionStatus): boolean {
     const target = sessions.find((session) => session.id === sessionId);
     if (!target) return false;
     return saveSession({ ...target, status });
   }
 
-  async function deleteSession(sessionId: string): Promise<boolean> {
+  function deleteSession(sessionId: string): boolean {
     if (!canManage) return false;
     const session = sessions.find((item) => item.id === sessionId);
     const matchCount = matches.filter((match) => match.sessionId === sessionId).length;
     if (!session || !canDeleteSession(session, matchCount)) return false;
 
     if (isSupabaseMode && activeGroup) {
-      const res = await apiJson<{ ok: boolean }>(`/api/sessions/${sessionId}`, {
+      const groupId = activeGroup.id;
+      patchWorkspaceData((data) => ({
+        ...data,
+        sessions: data.sessions.filter((item) => item.id !== sessionId),
+      }));
+      queueGroupSync(groupId, () => apiJson(`/api/sessions/${sessionId}`, {
         method: "DELETE",
-        body: JSON.stringify({ groupId: activeGroup.id }),
-      });
-      if (!res.ok) return false;
-      await refreshWorkspace(activeGroup.id);
+        body: JSON.stringify({ groupId }),
+      }));
       return true;
     }
 
@@ -588,7 +670,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     }
   }
 
-  async function recordCourtPayment(sessionId: string, fromPlayerId: string, amountPaise: number): Promise<boolean> {
+  function recordCourtPayment(sessionId: string, fromPlayerId: string, amountPaise: number): boolean {
     if (!canManage) return false;
     const session = sessions.find((current) => current.id === sessionId);
     if (!session || !Number.isSafeInteger(amountPaise) || amountPaise <= 0) return false;
@@ -596,32 +678,32 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     const alreadyPaid = getCourtPaidByPlayer(session, fromPlayerId);
     if (alreadyPaid + amountPaise > (shares[fromPlayerId] ?? 0)) return false;
 
+    const payment = {
+      id: crypto.randomUUID(),
+      fromPlayerId,
+      toPlayerId: session.bookedByPlayerId,
+      amountPaise,
+      createdAt: new Date().toISOString(),
+    };
+
     if (isSupabaseMode && activeGroup) {
-      const res = await apiJson<{ payment: unknown }>(`/api/sessions/${sessionId}/court-payments`, {
+      const groupId = activeGroup.id;
+      patchWorkspaceData((data) => ({
+        ...data,
+        sessions: data.sessions.map((item) => item.id === sessionId
+          ? { ...item, courtPayments: [...item.courtPayments, payment] }
+          : item),
+      }));
+      queueGroupSync(groupId, () => apiJson(`/api/sessions/${sessionId}/court-payments`, {
         method: "POST",
-        body: JSON.stringify({
-          groupId: activeGroup.id,
-          fromPlayerId,
-          amountPaise,
-        }),
-      });
-      if (!res.ok) return false;
-      await refreshWorkspace(activeGroup.id);
+        body: JSON.stringify({ groupId, fromPlayerId, amountPaise }),
+      }));
       return true;
     }
 
     try {
       sessionsStore.update((current) => current.map((item) => item.id === sessionId
-        ? {
-          ...item,
-          courtPayments: [...item.courtPayments, {
-            id: crypto.randomUUID(),
-            fromPlayerId,
-            toPlayerId: item.bookedByPlayerId,
-            amountPaise,
-            createdAt: new Date().toISOString(),
-          }],
-        }
+        ? { ...item, courtPayments: [...item.courtPayments, payment] }
         : item));
       return true;
     } catch {
@@ -629,7 +711,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     }
   }
 
-  async function saveMatch(match: MatchRecord): Promise<boolean> {
+  function saveMatch(match: MatchRecord): boolean {
     if (!canManage) return false;
     const next = matches.some((current) => current.id === match.id)
       ? matches.map((current) => current.id === match.id ? match : current)
@@ -638,12 +720,17 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     if (!result.success) return false;
 
     if (isSupabaseMode && activeGroup) {
-      const res = await apiJson<{ id: string }>(`/api/matches/${match.id}`, {
+      const groupId = activeGroup.id;
+      patchWorkspaceData((data) => ({
+        ...data,
+        matches: data.matches.some((current) => current.id === match.id)
+          ? data.matches.map((current) => current.id === match.id ? match : current)
+          : [...data.matches, match],
+      }));
+      queueGroupSync(groupId, () => apiJson(`/api/matches/${match.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ groupId: activeGroup.id, match }),
-      });
-      if (!res.ok) return false;
-      await refreshWorkspace(activeGroup.id);
+        body: JSON.stringify({ groupId, match }),
+      }));
       return true;
     }
 
@@ -655,16 +742,19 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     }
   }
 
-  async function deleteMatch(matchId: string): Promise<boolean> {
+  function deleteMatch(matchId: string): boolean {
     if (!canManage) return false;
 
     if (isSupabaseMode && activeGroup) {
-      const res = await apiJson<{ ok: boolean }>(`/api/matches/${matchId}`, {
+      const groupId = activeGroup.id;
+      patchWorkspaceData((data) => ({
+        ...data,
+        matches: data.matches.filter((match) => match.id !== matchId),
+      }));
+      queueGroupSync(groupId, () => apiJson(`/api/matches/${matchId}`, {
         method: "DELETE",
-        body: JSON.stringify({ groupId: activeGroup.id }),
-      });
-      if (!res.ok) return false;
-      await refreshWorkspace(activeGroup.id);
+        body: JSON.stringify({ groupId }),
+      }));
       return true;
     }
 
@@ -709,7 +799,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     }
   }
 
-  async function startSessionMatch(sessionId: string, match: MatchRecord): Promise<boolean> {
+  function startSessionMatch(sessionId: string, match: MatchRecord): boolean {
     if (!canManage) return false;
     const session = sessions.find((item) => item.id === sessionId);
     if (!session || session.status === "completed" || session.status === "cancelled") return false;
@@ -720,37 +810,49 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     if (matchPlayers.some((playerId) => !session.playerIds.includes(playerId))) return false;
 
     if (isSupabaseMode && activeGroup) {
-      const res = await apiJson<{ id: string }>("/api/matches", {
+      const groupId = activeGroup.id;
+      patchWorkspaceData((data) => ({
+        ...data,
+        matches: [...data.matches, match],
+        sessions: data.sessions.map((item) => item.id === sessionId
+          ? { ...item, status: "active", workflowStep: "result" }
+          : item),
+      }));
+      queueGroupSync(groupId, () => apiJson("/api/matches", {
         method: "POST",
-        body: JSON.stringify({ groupId: activeGroup.id, match }),
-      });
-      if (!res.ok) return false;
-      await refreshWorkspace(activeGroup.id);
+        body: JSON.stringify({ groupId, match }),
+      }));
       return true;
     }
 
     return persistLocalSessionMatch(sessionId, match, "active", "result");
   }
 
-  async function resolveSessionMatch(sessionId: string, match: MatchRecord): Promise<boolean> {
+  function resolveSessionMatch(sessionId: string, match: MatchRecord): boolean {
     if (!canManage) return false;
     const existing = matches.find((item) => item.id === match.id && item.sessionId === sessionId);
     if (!existing || existing.status !== "in_progress" || (match.status !== "completed" && match.status !== "abandoned")) return false;
 
     if (isSupabaseMode && activeGroup) {
-      const res = await apiJson<{ id: string }>(`/api/matches/${match.id}`, {
+      const groupId = activeGroup.id;
+      patchWorkspaceData((data) => ({
+        ...data,
+        matches: data.matches.map((item) => item.id === match.id ? match : item),
+        sessions: data.sessions.map((item) => item.id === sessionId
+          ? { ...item, status: "active", workflowStep: "next_match" }
+          : item),
+      }));
+      queueGroupSync(groupId, () => apiJson(`/api/matches/${match.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ groupId: activeGroup.id, match }),
-      });
-      if (!res.ok) return false;
-      await refreshWorkspace(activeGroup.id);
+        body: JSON.stringify({ groupId, match }),
+      }));
       return true;
     }
 
     return persistLocalSessionMatch(sessionId, match, "active", "next_match");
   }
 
-  async function endSession(sessionId: string): Promise<boolean> {
+  function endSession(sessionId: string): boolean {
     if (!canManage) return false;
     if (matches.some((match) => match.sessionId === sessionId && match.status === "in_progress")) return false;
     const session = sessions.find((item) => item.id === sessionId);
@@ -758,34 +860,34 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     return saveSession({ ...session, status: "completed", workflowStep: "summary" });
   }
 
-  async function recordBettingPayment(fromPlayerId: string, toPlayerId: string, amountPaise: number): Promise<boolean> {
+  function recordBettingPayment(fromPlayerId: string, toPlayerId: string, amountPaise: number): boolean {
     if (!canManage) return false;
     const suggested = getNetBettingSuggestions(matches, bettingPayments)
       .find((payment) => payment.fromPlayerId === fromPlayerId && payment.toPlayerId === toPlayerId);
     if (!suggested || !Number.isSafeInteger(amountPaise) || amountPaise <= 0 || amountPaise > suggested.amountPaise) return false;
 
-    if (isSupabaseMode && activeGroup) {
-      const res = await apiJson<{ payment: unknown }>("/api/settlements", {
-        method: "POST",
-        body: JSON.stringify({
-          groupId: activeGroup.id,
-          fromPlayerId,
-          toPlayerId,
-          amountPaise,
-        }),
-      });
-      if (!res.ok) return false;
-      await refreshWorkspace(activeGroup.id);
-      return true;
-    }
-
-    const result = bettingPaymentsSchema.safeParse([...bettingPayments, {
+    const payment = {
       id: crypto.randomUUID(),
       fromPlayerId,
       toPlayerId,
       amountPaise,
       createdAt: new Date().toISOString(),
-    }]);
+    };
+
+    if (isSupabaseMode && activeGroup) {
+      const groupId = activeGroup.id;
+      patchWorkspaceData((data) => ({
+        ...data,
+        bettingPayments: [...data.bettingPayments, payment],
+      }));
+      queueGroupSync(groupId, () => apiJson("/api/settlements", {
+        method: "POST",
+        body: JSON.stringify({ groupId, fromPlayerId, toPlayerId, amountPaise }),
+      }));
+      return true;
+    }
+
+    const result = bettingPaymentsSchema.safeParse([...bettingPayments, payment]);
     if (!result.success) return false;
     try {
       bettingPaymentsStore.update(() => result.data);
@@ -867,7 +969,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
           </button>
           <div className={`local-chip${isSupabaseMode ? " is-connected" : ""}`}>
             <span />
-            {isSupabaseMode ? activeGroup?.name ?? "Supabase synced" : "Local development mode"}
+            {pendingSyncCount > 0 ? "Saving…" : isSupabaseMode ? activeGroup?.name ?? "Supabase synced" : "Local development mode"}
           </div>
         </div>
       </aside>
@@ -877,7 +979,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
           <Brand onClick={() => navigate("dashboard")} />
           <div className="mobile-header-actions">
             <span className={`mobile-local${isSupabaseMode ? " is-connected" : ""}`}>
-              {isSupabaseMode ? activeGroup?.role ?? "Synced" : "Local mode"}
+              {pendingSyncCount > 0 ? "Saving…" : isSupabaseMode ? activeGroup?.role ?? "Synced" : "Local mode"}
             </span>
             <button
               aria-current={section === "settings" ? "page" : undefined}
@@ -898,12 +1000,15 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
             <strong>{sectionLabel}</strong>
           </div>
           <div className="topbar-actions">
-            <span className="date-label">{workspaceLabel}</span>
+            <span className="date-label">{pendingSyncCount > 0 ? "Saving changes…" : workspaceLabel}</span>
             <span className="avatar-small" aria-label={bootstrap.user?.email ?? "Organizer"}>{avatarInitials}</span>
           </div>
         </header>
 
         <main className="page-content">
+          {storageError && isSupabaseMode && (
+            <p className="form-error" role="alert">{storageError}</p>
+          )}
           {section === "dashboard" && (
             <DashboardPage
               activePlayerCount={activePlayers.length}

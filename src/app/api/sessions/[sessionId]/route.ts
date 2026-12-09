@@ -33,22 +33,26 @@ export async function PATCH(
   const auth = await requireManageGroupContext(groupId);
   if ("errorResponse" in auth) return auth.errorResponse;
 
-  const { data: existingSession, error: fetchError } = await auth.supabase
-    .from("sessions")
-    .select("status, booked_by_player_id")
-    .eq("group_id", groupId)
-    .eq("id", sessionId)
-    .single();
+  const [
+    { data: existingSession, error: fetchError },
+    { data: existingAttendees, error: attendeesFetchError },
+  ] = await Promise.all([
+    auth.supabase
+      .from("sessions")
+      .select("status, booked_by_player_id, court_cost_paise")
+      .eq("group_id", groupId)
+      .eq("id", sessionId)
+      .single(),
+    auth.supabase
+      .from("session_players")
+      .select("player_id")
+      .eq("group_id", groupId)
+      .eq("session_id", sessionId),
+  ]);
 
   if (fetchError || !existingSession) {
     return apiError(fetchError?.message ?? "Session not found.", 404);
   }
-
-  const { data: existingAttendees, error: attendeesFetchError } = await auth.supabase
-    .from("session_players")
-    .select("player_id")
-    .eq("group_id", groupId)
-    .eq("session_id", sessionId);
 
   if (attendeesFetchError) {
     return apiError(attendeesFetchError.message);
@@ -58,6 +62,10 @@ export async function PATCH(
   const nextAttendeeIds = new Set(session.playerIds);
   const toInsert = session.playerIds.filter((id) => !currentAttendeeIds.has(id));
   const toDelete = [...currentAttendeeIds].filter((id) => !nextAttendeeIds.has(id));
+
+  if ((toInsert.length > 0 || toDelete.length > 0) && existingSession.status !== "scheduled") {
+    return apiError("Attendance is locked after a session starts.");
+  }
 
   // Insert new attendees (including any new booker) before updating booked_by_player_id and removing dropped players.
   if (toInsert.length > 0) {
@@ -76,24 +84,33 @@ export async function PATCH(
     }
   }
 
+  // Only include court_cost_paise / booked_by_player_id when changed so Postgres
+  // does not fire after-update-of-court_cost_paise triggers unnecessarily.
+  const updatePayload: Record<string, unknown> = {
+    name: session.name || "Badminton session",
+    session_date: session.sessionDate,
+    start_time: session.startTime,
+    end_time: session.endTime,
+    default_bet_paise: session.defaultBetPaise,
+    status: session.status,
+    players_confirmed: session.playersConfirmed,
+    workflow_step: session.workflowStep,
+    draft_team_a_player_ids: session.draftTeamAPlayerIds,
+    draft_team_b_player_ids: session.draftTeamBPlayerIds,
+    draft_betting_pairs: session.draftBettingPairs,
+    updated_at: new Date().toISOString(),
+  };
+
+  if (session.courtCostPaise !== Number(existingSession.court_cost_paise)) {
+    updatePayload.court_cost_paise = session.courtCostPaise;
+  }
+  if (session.bookedByPlayerId !== existingSession.booked_by_player_id) {
+    updatePayload.booked_by_player_id = session.bookedByPlayerId;
+  }
+
   const { error: updateError } = await auth.supabase
     .from("sessions")
-    .update({
-      name: session.name || "Badminton session",
-      session_date: session.sessionDate,
-      start_time: session.startTime,
-      end_time: session.endTime,
-      court_cost_paise: session.courtCostPaise,
-      booked_by_player_id: session.bookedByPlayerId,
-      default_bet_paise: session.defaultBetPaise,
-      status: session.status,
-      players_confirmed: session.playersConfirmed,
-      workflow_step: session.workflowStep,
-      draft_team_a_player_ids: session.draftTeamAPlayerIds,
-      draft_team_b_player_ids: session.draftTeamBPlayerIds,
-      draft_betting_pairs: session.draftBettingPairs,
-      updated_at: new Date().toISOString(),
-    })
+    .update(updatePayload)
     .eq("group_id", groupId)
     .eq("id", sessionId);
 

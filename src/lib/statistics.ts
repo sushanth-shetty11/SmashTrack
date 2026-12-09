@@ -34,7 +34,7 @@ export function calculatePlayerStatistics(
     .reduce((sum, transaction) => sum + transaction.amountPaise, 0);
 
   const courtBalancePaise = sessions.reduce((balance, session) => {
-    if (!session.playerIds.includes(playerId)) return balance;
+    if (session.status === "cancelled" || !session.playerIds.includes(playerId)) return balance;
     const shares = splitCourtCost(session.courtCostPaise, session.playerIds);
     if (session.bookedByPlayerId === playerId) {
       const expected = session.playerIds

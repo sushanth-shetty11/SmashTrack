@@ -49,7 +49,9 @@ export default function PlayersPage({
     : null;
   const detailMatches = detailPlayer
     ? matches
-      .filter((match) => [...match.teamAPlayerIds, ...match.teamBPlayerIds].includes(detailPlayer.id))
+      .filter((match) =>
+        match.status === "completed"
+        && [...match.teamAPlayerIds, ...match.teamBPlayerIds].includes(detailPlayer.id))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, 5)
     : [];
@@ -58,8 +60,8 @@ export default function PlayersPage({
     <>
       <div className="page-heading">
         <div>
-          <p className="eyebrow">YOUR BADMINTON GROUP</p>
-          <h1>Players</h1>
+          <p className="eyebrow">GROUP ROSTER</p>
+          <h1>PLAYERS</h1>
           <p>{activePlayerCount} active player{activePlayerCount === 1 ? "" : "s"} in the roster.</p>
         </div>
         {canManage && (
@@ -71,7 +73,7 @@ export default function PlayersPage({
 
       {(mode === "local" || storageError) && (
         <div className="local-notice" role="status">
-          <ShieldAlert size={15} />
+          <ShieldAlert size={16} />
           {storageError
             ? <span><strong>Could not save this change.</strong> {storageError}</span>
             : <span><strong>Local development mode.</strong> Roster changes are stored only in this browser.</span>}
@@ -89,10 +91,15 @@ export default function PlayersPage({
         <div className="player-table-head"><span>Player</span><span>Skill rating</span><span>Status</span><span /></div>
         {filteredPlayers.length === 0 ? (
           <div className="empty-table">
-            {search ? <Search size={20} /> : <UsersRound size={20} />}
+            {search ? <Search size={22} /> : <UsersRound size={22} />}
             <strong>{search ? "No players match that search" : "No players added yet"}</strong>
-            <p>{search ? "Try a different name." : "Players are added while creating or setting up a session."}</p>
-            {!search && <button className="button button-primary" onClick={onGoToSessions} type="button">Open sessions<ArrowRight size={14} /></button>}
+            <p>{search ? "Try a different name." : "Add players here or while creating a session."}</p>
+            {!search && (
+              <button className="button button-primary" onClick={canManage ? onAddPlayer : onGoToSessions} type="button">
+                {canManage ? "Add first player" : "Open sessions"}
+                <ArrowRight size={14} />
+              </button>
+            )}
           </div>
         ) : filteredPlayers.map((player) => (
           <div className={`player-row${player.isActive ? "" : " inactive-row"}`} key={player.id}>
@@ -151,7 +158,7 @@ export default function PlayersPage({
             <div className="player-detail-balances">
               <div>
                 <span>Match balance</span>
-                <strong className={detailStats.netBettingPaise >= 0 ? "receivable" : "payable"}>{formatPaise(detailStats.netBettingPaise)}</strong>
+                <strong className={detailStats.netBettingPaise >= 0 ? "receivable" : "payable"}>{formatPaise(Math.abs(detailStats.netBettingPaise))}</strong>
                 <small>{detailStats.netBettingPaise > 0 ? "To receive" : detailStats.netBettingPaise < 0 ? "To pay" : "Settled"}</small>
               </div>
               <div>
@@ -161,20 +168,23 @@ export default function PlayersPage({
               </div>
             </div>
             <div className="player-detail-history">
-              <div className="section-title-row"><div><h2>Recent matches</h2><p>Latest five completed results.</p></div></div>
+              <div className="section-title-row"><div><h2>RECENT MATCHES</h2><p>Latest five completed results.</p></div></div>
               {detailMatches.length === 0 ? (
-                <p className="player-history-empty">No matches recorded yet.</p>
+                <p className="player-history-empty">No completed matches recorded yet.</p>
               ) : detailMatches.map((match) => {
-                const isWinner = match.winningTeam === "A"
-                  ? match.teamAPlayerIds.includes(detailPlayer.id)
-                  : match.teamBPlayerIds.includes(detailPlayer.id);
-                const teammates = match.winningTeam === "A" ? match.teamAPlayerIds : match.teamBPlayerIds;
+                const isTeamA = match.teamAPlayerIds.includes(detailPlayer.id);
+                const isWinner = (match.winningTeam === "A" && isTeamA) || (match.winningTeam === "B" && !isTeamA);
+                const ownTeam = isTeamA ? match.teamAPlayerIds : match.teamBPlayerIds;
+                const partnerNames = ownTeam
+                  .filter((id) => id !== detailPlayer.id)
+                  .map((id) => players.find((player) => player.id === id)?.name ?? "Removed player")
+                  .join(" + ");
                 return (
                   <div className="player-history-row" key={match.id}>
                     <span className={`player-result-mark${isWinner ? " win" : " loss"}`}>{isWinner ? "W" : "L"}</span>
                     <span>
                       <strong>Match {match.matchNumber}</strong>
-                      <small>{teammates.filter((id) => id !== detailPlayer.id).map((id) => players.find((player) => player.id === id)?.name ?? "Removed player").join(" + ")}</small>
+                      <small>Partner: {partnerNames || "—"}</small>
                     </span>
                     <time>{new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(new Date(match.createdAt))}</time>
                   </div>

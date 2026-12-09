@@ -6,7 +6,7 @@ import PlayerSelect from "@/components/player-select";
 import SessionDatePicker from "@/components/session-date-picker";
 import SessionTimePicker from "@/components/session-time-picker";
 import { localDateInputValue, paiseToRupeeInput, type BadmintonSession } from "@/lib/finance";
-import type { Player } from "@/lib/players";
+import { getPlayerInitials, type Player } from "@/lib/players";
 
 export type SessionDraft = {
   name: string;
@@ -53,6 +53,7 @@ export default function SessionEditorModal({
   error,
   activePlayers,
   onChangeBookerName,
+  onPickExistingBooker,
   onContinueWithBooker,
   onUpdateDraft,
   onSelectBookerId,
@@ -66,6 +67,7 @@ export default function SessionEditorModal({
   error: string;
   activePlayers: Player[];
   onChangeBookerName: (name: string) => void;
+  onPickExistingBooker: (player: Player) => void;
   onContinueWithBooker: (event: FormEvent<HTMLFormElement>) => void;
   onUpdateDraft: <Key extends keyof SessionDraft>(key: Key, value: SessionDraft[Key]) => void;
   onSelectBookerId: (bookedByPlayerId: string) => void;
@@ -86,23 +88,43 @@ export default function SessionEditorModal({
               <div>
                 <p className="eyebrow">STEP 1 OF 2 · COURT BOOKING</p>
                 <h2 id="session-dialog-title">Who booked the court?</h2>
-                <p>If they’re new, we’ll add them to your player list.</p>
+                <p>Tap an existing player or enter a new name.</p>
               </div>
               <button aria-label="Close dialog" className="icon-button" onClick={onClose} type="button"><X size={17} /></button>
             </div>
+            {activePlayers.length > 0 && (
+              <div className="booker-quick-section">
+                <span className="booker-quick-label">Quick pick from roster</span>
+                <div className="booker-chip-grid">
+                  {activePlayers.slice(0, 8).map((player) => (
+                    <button
+                      className="booker-chip"
+                      key={player.id}
+                      onClick={() => onPickExistingBooker(player)}
+                      type="button"
+                    >
+                      <span className="player-avatar">{getPlayerInitials(player.name)}</span>
+                      <span>{player.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <form onSubmit={onContinueWithBooker}>
               <div className="field">
-                <label htmlFor="session-booker-name">Court booked by</label>
+                <label htmlFor="session-booker-name">
+                  {activePlayers.length > 0 ? "Or type a player’s name" : "Court booked by"}
+                </label>
                 <input
                   autoComplete="name"
-                  autoFocus
+                  autoFocus={activePlayers.length === 0}
                   id="session-booker-name"
                   maxLength={40}
                   onChange={(event) => onChangeBookerName(event.target.value)}
                   placeholder="Enter the booker’s name"
                   value={bookerName}
                 />
-                <span className="field-hint">We’ll reuse an existing player with the same name.</span>
+                <span className="field-hint">Existing players are reused automatically.</span>
               </div>
               {error && <p className="form-error" role="alert">{error}</p>}
               <div className="modal-actions">
@@ -121,7 +143,7 @@ export default function SessionEditorModal({
               </div>
               <button aria-label="Close dialog" className="icon-button" onClick={onClose} type="button"><X size={17} /></button>
             </div>
-            <form onSubmit={onSave}>
+            <form onSubmit={saveFormPrevent(onSave)}>
               <div className="field">
                 <label htmlFor="session-name">Session name <span className="field-hint">Optional</span></label>
                 <input id="session-name" maxLength={80} onChange={(event) => onUpdateDraft("name", event.target.value)} placeholder="Sunday Badminton" value={draft.name} />
@@ -156,7 +178,7 @@ export default function SessionEditorModal({
                 <div className="field">
                   <label htmlFor="default-match-amount">Default match amount (₹)</label>
                   <input id="default-match-amount" inputMode="decimal" onChange={(event) => onUpdateDraft("defaultBet", event.target.value)} placeholder="50" value={draft.defaultBet} />
-                  <span className="field-hint">Per player pairing.</span>
+                  <span className="field-hint">Per individual pairing.</span>
                 </div>
               </div>
               {!editingSession && <p className="session-create-next-step">Attending players will be selected and confirmed after this booking is created.</p>}
@@ -171,4 +193,8 @@ export default function SessionEditorModal({
       </section>
     </div>
   );
+}
+
+function saveFormPrevent(handler: (event: FormEvent<HTMLFormElement>) => void) {
+  return (event: FormEvent<HTMLFormElement>) => handler(event);
 }

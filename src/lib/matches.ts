@@ -14,8 +14,8 @@ export const matchSchema = z.object({
   ]),
   winningTeam: z.enum(["A", "B"]).nullable(),
   status: z.enum(["in_progress", "completed", "abandoned"]),
-  createdAt: z.string().datetime(),
-  updatedAt: z.string().datetime(),
+  createdAt: z.string().datetime({ offset: true }),
+  updatedAt: z.string().datetime({ offset: true }),
 }).refine((match) => {
   const allPlayers = [...match.teamAPlayerIds, ...match.teamBPlayerIds];
   return new Set(allPlayers).size === 4;

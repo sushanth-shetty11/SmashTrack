@@ -1,7 +1,10 @@
 "use client";
 
-import { Check, Copy, LogOut, RefreshCw, Trash2, UsersRound } from "lucide-react";
+import { Check, Copy, Download, LogOut, RefreshCw, Smartphone, Trash2, UsersRound } from "lucide-react";
 import { useState } from "react";
+import ConfirmDialog from "@/components/confirm-dialog";
+import { usePwaInstall } from "@/hooks/use-pwa-install";
+import type { ToastTone } from "@/hooks/use-toast";
 import type { AuthUser, GroupMember, GroupRole, GroupSummary } from "@/lib/workspace-types";
 
 export default function SettingsPage({
@@ -17,6 +20,7 @@ export default function SettingsPage({
   onRemoveMember,
   onRegenerateInviteCode,
   onSignOut,
+  onNotify,
 }: {
   mode: "local" | "supabase";
   playerCount: number;
@@ -30,15 +34,23 @@ export default function SettingsPage({
   onRemoveMember: (userId: string) => Promise<boolean>;
   onRegenerateInviteCode: () => Promise<boolean>;
   onSignOut: () => Promise<void>;
+  onNotify: (message: string, tone?: ToastTone) => void;
 }) {
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [confirmState, setConfirmState] = useState<
+    | { kind: "remove_member"; member: GroupMember }
+    | { kind: "reset_invite" }
+    | null
+  >(null);
+  const { canPromptInstall, isStandalone, isIos, triggerInstall } = usePwaInstall();
 
   async function copyInviteCode(code: string) {
     try {
       await navigator.clipboard.writeText(code);
       setCopied(true);
+      onNotify("Invite code copied.");
       setTimeout(() => setCopied(false), 2000);
     } catch {
       setError("Could not copy to clipboard.");
@@ -50,49 +62,82 @@ export default function SettingsPage({
     setBusy(true);
     const ok = await onUpdateMemberRole(userId, role);
     if (!ok) setError("Could not update that member's role.");
+    else onNotify("Member role updated.");
     setBusy(false);
   }
 
-  async function handleRemoveMember(member: GroupMember) {
-    if (!window.confirm(`Remove ${member.email} from ${activeGroup?.name ?? "this group"}?`)) return;
+  async function handleConfirmAction() {
+    if (!confirmState) return;
+    const action = confirmState;
+    setConfirmState(null);
     setError("");
     setBusy(true);
-    const ok = await onRemoveMember(member.userId);
-    if (!ok) setError("Could not remove that member.");
+    if (action.kind === "remove_member") {
+      const ok = await onRemoveMember(action.member.userId);
+      if (!ok) setError("Could not remove that member.");
+      else onNotify(`Removed ${action.member.email}.`, "info");
+    } else {
+      const ok = await onRegenerateInviteCode();
+      if (!ok) setError("Could not regenerate invite code.");
+      else onNotify("Generated new invite code.");
+    }
     setBusy(false);
   }
 
-  async function handleResetInvite() {
-    if (!window.confirm("Generate a new invite code? The previous code will stop working.")) return;
-    setError("");
-    setBusy(true);
-    const ok = await onRegenerateInviteCode();
-    if (!ok) setError("Could not regenerate invite code.");
-    setBusy(false);
-  }
+  const installCard = (
+    <div className="notice-panel">
+      <h2>INSTALL MOBILE APP</h2>
+      <div className="setting-row">
+        <div>
+          <strong>Install SmashTrack on your phone</strong>
+          <span>
+            {isStandalone
+              ? "Running in standalone app mode."
+              : isIos
+                ? "On iPhone/iPad Safari, tap Share and choose “Add to Home Screen”."
+                : "Install to your Android home screen for full-screen courtside launch."}
+          </span>
+        </div>
+        <div className="setting-controls">
+          {isStandalone ? (
+            <span className="setting-value"><Check size={14} /> Installed</span>
+          ) : canPromptInstall ? (
+            <button className="button button-primary" onClick={() => void triggerInstall()} type="button">
+              <Download size={14} />Install app
+            </button>
+          ) : (
+            <span className="setting-value"><Smartphone size={14} /> {isIos ? "Safari → Add to Home Screen" : "Browser menu → Install app"}</span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 
   if (mode === "local") {
     return (
       <>
         <div className="page-heading">
-          <div><p className="eyebrow">PREFERENCES & DATA</p><h1>Settings</h1><p>Storage and application status.</p></div>
+          <div><p className="eyebrow">PREFERENCES & DATA</p><h1>SETTINGS</h1><p>Storage, app installation, and connection status.</p></div>
         </div>
-        <div className="notice-panel">
-          <h2>Data connection</h2>
-          <div className="setting-row">
-            <div><strong>Current mode</strong><span>Saved records are limited to this browser and device.</span></div>
-            <div className="setting-value">Local development</div>
-          </div>
-          <div className="setting-row">
-            <div><strong>Players stored here</strong><span>Roster data remains in browser storage after refresh.</span></div>
-            <div className="setting-value">{playerCount}</div>
-          </div>
-          <div className="setting-row">
-            <div>
-              <strong>Shared database</strong>
-              <span>Add <code>NEXT_PUBLIC_SUPABASE_URL</code> and <code>NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY</code> in <code>.env.local</code> and push the migrations in <code>supabase/migrations/</code> to enable cloud sync and multi-user login.</span>
+        <div className="settings-stack">
+          {installCard}
+          <div className="notice-panel">
+            <h2>DATA CONNECTION</h2>
+            <div className="setting-row">
+              <div><strong>Current mode</strong><span>Saved records are limited to this browser and device.</span></div>
+              <div className="setting-value">Local development</div>
             </div>
-            <div className="setting-value">Not connected</div>
+            <div className="setting-row">
+              <div><strong>Players stored here</strong><span>Roster data remains in browser storage after refresh.</span></div>
+              <div className="setting-value">{playerCount}</div>
+            </div>
+            <div className="setting-row">
+              <div>
+                <strong>Shared database</strong>
+                <span>Add <code>NEXT_PUBLIC_SUPABASE_URL</code> and <code>NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY</code> in <code>.env.local</code> and push the migrations in <code>supabase/migrations/</code> to enable cloud sync and multi-user login.</span>
+              </div>
+              <div className="setting-value">Not connected</div>
+            </div>
           </div>
         </div>
       </>
@@ -104,7 +149,7 @@ export default function SettingsPage({
   return (
     <>
       <div className="page-heading">
-        <div><p className="eyebrow">ACCOUNT & GROUP</p><h1>Settings</h1><p>Manage your Supabase session, active group, and member permissions.</p></div>
+        <div><p className="eyebrow">ACCOUNT & GROUP</p><h1>SETTINGS</h1><p>Manage your session, active group, members, and app install.</p></div>
         <button className="button button-secondary" onClick={onSignOut} type="button">
           <LogOut size={14} />Sign out
         </button>
@@ -113,8 +158,10 @@ export default function SettingsPage({
       {error && <p className="form-error" role="alert">{error}</p>}
 
       <div className="settings-stack">
+        {installCard}
+
         <div className="notice-panel">
-          <h2>Account & active group</h2>
+          <h2>ACCOUNT & ACTIVE GROUP</h2>
           <div className="setting-row">
             <div><strong>Signed in as</strong><span>Authenticated via Supabase Auth</span></div>
             <div className="setting-value">{user?.email ?? "—"}</div>
@@ -155,7 +202,14 @@ export default function SettingsPage({
                   {copied ? "Copied" : "Copy"}
                 </button>
                 {isOrganizer && (
-                  <button aria-label="Regenerate invite code" className="icon-button" disabled={busy} onClick={handleResetInvite} title="Regenerate invite code" type="button">
+                  <button
+                    aria-label="Regenerate invite code"
+                    className="icon-button"
+                    disabled={busy}
+                    onClick={() => setConfirmState({ kind: "reset_invite" })}
+                    title="Regenerate invite code"
+                    type="button"
+                  >
                     <RefreshCw size={14} />
                   </button>
                 )}
@@ -165,7 +219,7 @@ export default function SettingsPage({
         </div>
 
         <div className="notice-panel">
-          <h2>Group members ({members.length})</h2>
+          <h2>GROUP MEMBERS ({members.length})</h2>
           <p>Organizers can promote recorders or organizers and remove members.</p>
           <div className="member-list">
             {members.map((member) => {
@@ -195,7 +249,7 @@ export default function SettingsPage({
                             aria-label={`Remove ${member.email}`}
                             className="icon-button delete-player-button"
                             disabled={busy}
-                            onClick={() => handleRemoveMember(member)}
+                            onClick={() => setConfirmState({ kind: "remove_member", member })}
                             title="Remove member"
                             type="button"
                           >
@@ -213,6 +267,20 @@ export default function SettingsPage({
           </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        confirmLabel={confirmState?.kind === "reset_invite" ? "Reset code" : "Remove member"}
+        description={
+          confirmState?.kind === "reset_invite"
+            ? "Generate a new invite code? The previous code will stop working immediately."
+            : `Remove ${confirmState?.member.email ?? ""} from ${activeGroup?.name ?? "this group"}?`
+        }
+        onCancel={() => setConfirmState(null)}
+        onConfirm={handleConfirmAction}
+        open={confirmState !== null}
+        title={confirmState?.kind === "reset_invite" ? "Reset invite code?" : "Remove group member?"}
+        tone={confirmState?.kind === "remove_member" ? "danger" : "primary"}
+      />
     </>
   );
 }

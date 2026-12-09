@@ -7,7 +7,7 @@ const bettingPaymentSchema = z.object({
   fromPlayerId: z.string().uuid(),
   toPlayerId: z.string().uuid(),
   amountPaise: z.number().int().positive(),
-  createdAt: z.string().datetime(),
+  createdAt: z.string().datetime({ offset: true }),
 }).refine((payment) => payment.fromPlayerId !== payment.toPlayerId, {
   message: "A player cannot pay themselves.",
 });
@@ -18,6 +18,7 @@ export type SuggestedPayment = { fromPlayerId: string; toPlayerId: string; amoun
 
 export function getCourtObligations(sessions: BadmintonSession[]): SuggestedPayment[] {
   return sessions.flatMap((session) => {
+    if (session.status === "cancelled") return [];
     const shares = splitCourtCost(session.courtCostPaise, session.playerIds);
     return session.playerIds
       .filter((playerId) => playerId !== session.bookedByPlayerId)
@@ -68,17 +69,50 @@ export function minimizeTransfers(balances: Map<string, number>): SuggestedPayme
     .map(([playerId, amount]) => ({ playerId, amountPaise: amount }));
   if (entries.length < 2) return [];
 
-  let best: SuggestedPayment[] | null = null;
+  // Deterministic greedy baseline guarantees fast completion and an upper bound for search.
+  const greedyTransfers: SuggestedPayment[] = [];
+  const debtors = entries.filter((entry) => entry.amountPaise < 0).map((entry) => ({
+    playerId: entry.playerId,
+    amountPaise: -entry.amountPaise,
+  })).sort((a, b) => b.amountPaise - a.amountPaise);
+  const creditors = entries.filter((entry) => entry.amountPaise > 0).map((entry) => ({
+    playerId: entry.playerId,
+    amountPaise: entry.amountPaise,
+  })).sort((a, b) => b.amountPaise - a.amountPaise);
+
+  let dIndex = 0;
+  let cIndex = 0;
+  while (dIndex < debtors.length && cIndex < creditors.length) {
+    const debtor = debtors[dIndex];
+    const creditor = creditors[cIndex];
+    const amountPaise = Math.min(debtor.amountPaise, creditor.amountPaise);
+    greedyTransfers.push({
+      fromPlayerId: debtor.playerId,
+      toPlayerId: creditor.playerId,
+      amountPaise,
+    });
+    debtor.amountPaise -= amountPaise;
+    creditor.amountPaise -= amountPaise;
+    if (debtor.amountPaise === 0) dIndex += 1;
+    if (creditor.amountPaise === 0) cIndex += 1;
+  }
+
+  // Exact backtracking is fast for typical groups, bounded so large groups never stall the UI.
+  let best: SuggestedPayment[] = greedyTransfers;
   const transfers: SuggestedPayment[] = [];
+  let steps = 0;
+  const maxSteps = 4000;
 
   function search(startIndex: number) {
+    if (steps >= maxSteps) return;
+    steps += 1;
     let first = startIndex;
     while (first < entries.length && entries[first].amountPaise === 0) first += 1;
     if (first === entries.length) {
-      if (best === null || transfers.length < best.length) best = [...transfers];
+      if (transfers.length < best.length) best = [...transfers];
       return;
     }
-    if (best && transfers.length >= best.length) return;
+    if (transfers.length >= best.length - 1) return;
 
     const firstAmount = entries[first].amountPaise;
     const triedAmounts = new Set<number>();
@@ -101,12 +135,12 @@ export function minimizeTransfers(balances: Map<string, number>): SuggestedPayme
       entries[first].amountPaise = previousFirst;
       entries[second].amountPaise = previousSecond;
 
-      if (previousFirst + previousSecond === 0) break;
+      if (previousFirst + previousSecond === 0 || steps >= maxSteps) break;
     }
   }
 
   search(0);
-  return best ?? [];
+  return best;
 }
 
 export function getNetBettingSuggestions(matches: MatchRecord[], payments: BettingPayment[] = []) {

@@ -33,9 +33,9 @@ export const sessionSchema = z.object({
     fromPlayerId: z.string().uuid(),
     toPlayerId: z.string().uuid(),
     amountPaise: z.number().int().positive(),
-    createdAt: z.string().datetime(),
+    createdAt: z.string().datetime({ offset: true }),
   })),
-  createdAt: z.string().datetime(),
+  createdAt: z.string().datetime({ offset: true }),
 }).refine((session) => session.playerIds.includes(session.bookedByPlayerId), {
   message: "The person who booked the court must be attending.",
   path: ["bookedByPlayerId"],

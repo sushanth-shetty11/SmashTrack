@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   Settings2,
   UsersRound,
+  WifiOff,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
@@ -25,16 +26,20 @@ import SessionEditorModal, {
 import SessionsPage from "@/components/sessions-page";
 import SettingsPage from "@/components/settings-page";
 import SettlementPage from "@/components/settlement-page";
+import ToastViewport from "@/components/toast-viewport";
 import { Brand, type Section } from "@/components/ui-primitives";
+import { useOnlineStatus } from "@/hooks/use-pwa-install";
+import { useToast } from "@/hooks/use-toast";
 import {
   canDeleteSession,
   parseRupeesToPaise,
+  sessionSchema,
   sessionsSchema,
   splitCourtCost,
   type BadmintonSession,
   type SessionStatus,
 } from "@/lib/finance";
-import { matchesSchema, type MatchRecord } from "@/lib/matches";
+import { matchSchema, matchesSchema, type MatchRecord } from "@/lib/matches";
 import { getPlayerInitials, playerFormSchema, type Player } from "@/lib/players";
 import {
   bettingPaymentsSchema,
@@ -82,6 +87,8 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
   const [showGroupSetup, setShowGroupSetup] = useState(false);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const isOnline = useOnlineStatus();
+  const { toasts, showToast, dismissToast } = useToast();
 
   const localPlayers = useSyncExternalStore(playersStore.subscribe, playersStore.getSnapshot, playersStore.getServerSnapshot);
   const localSessions = useSyncExternalStore(sessionsStore.subscribe, sessionsStore.getSnapshot, sessionsStore.getServerSnapshot);
@@ -167,6 +174,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
         const result = await task();
         if (!result.ok) {
           setStorageError(result.error);
+          showToast(result.error, "error");
           await refreshWorkspace(groupId);
         } else {
           setStorageError("");
@@ -174,6 +182,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
       })
       .catch(async () => {
         setStorageError("Could not sync changes. Restoring latest group data.");
+        showToast("Sync error. Restoring group data.", "error");
         await refreshWorkspace(groupId);
       })
       .finally(() => {
@@ -197,6 +206,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     setSelectedSessionId(null);
     setSection("dashboard");
     await refreshWorkspace(group.id);
+    showToast(`Switched to ${group.name}.`);
   }
 
   async function handleSelectGroup(groupId: string) {
@@ -207,21 +217,27 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
 
   if (isSupabaseMode && !bootstrap.user) {
     return (
-      <AuthScreen
-        onAuthenticated={async () => { await refreshWorkspace(null); }}
-        supabaseConfig={bootstrap.supabaseConfig}
-      />
+      <>
+        <AuthScreen
+          onAuthenticated={async () => { await refreshWorkspace(null); }}
+          supabaseConfig={bootstrap.supabaseConfig}
+        />
+        <ToastViewport onDismiss={dismissToast} toasts={toasts} />
+      </>
     );
   }
 
   if (isSupabaseMode && bootstrap.user && (!activeGroup || showGroupSetup)) {
     return (
-      <GroupOnboarding
-        onCancel={activeGroup ? () => setShowGroupSetup(false) : undefined}
-        onGroupReady={handleGroupReady}
-        onSignOut={handleSignOut}
-        user={bootstrap.user}
-      />
+      <>
+        <GroupOnboarding
+          onCancel={activeGroup ? () => setShowGroupSetup(false) : undefined}
+          onGroupReady={handleGroupReady}
+          onSignOut={handleSignOut}
+          user={bootstrap.user}
+        />
+        <ToastViewport onDismiss={dismissToast} toasts={toasts} />
+      </>
     );
   }
 
@@ -272,6 +288,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
             isActive: playerIsActive,
           }),
         }));
+        showToast(`Updated ${result.data.name}.`);
       } else {
         const newPlayer: Player = {
           id: crypto.randomUUID(),
@@ -293,6 +310,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
             skillRating: newPlayer.skillRating,
           }),
         }));
+        showToast(`Added ${newPlayer.name}.`);
       }
       setIsPlayerDialogOpen(false);
       return;
@@ -303,6 +321,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
         playersStore.update((current) => current.map((player) => player.id === editingPlayerId
           ? { ...player, name: result.data.name, skillRating: result.data.skillRating, isActive: playerIsActive }
           : player));
+        showToast(`Updated ${result.data.name}.`);
       } else {
         playersStore.update((current) => [...current, {
           id: crypto.randomUUID(),
@@ -311,6 +330,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
           isActive: true,
           createdAt: new Date().toISOString(),
         }]);
+        showToast(`Added ${result.data.name}.`);
       }
       setStorageError("");
     } catch {
@@ -388,6 +408,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
         body: JSON.stringify({ groupId }),
       }));
       clearDeletePlayerDialog();
+      showToast(hasHistory ? `Archived ${targetPlayer.name}.` : `Removed ${targetPlayer.name}.`, "info");
       return;
     }
 
@@ -414,6 +435,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
       playersStore.update((current) => current.filter((player) => player.id !== targetPlayer.id));
       setStorageError("");
       clearDeletePlayerDialog();
+      showToast(`Removed ${targetPlayer.name}.`, "info");
     } catch {
       try {
         sessionsStore.update(() => sessions);
@@ -432,6 +454,11 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     setSection(nextSection);
     setSearch("");
     setSelectedSessionId(null);
+  }
+
+  function openSession(sessionId: string) {
+    setSelectedSessionId(sessionId);
+    setSection("sessions");
   }
 
   function openSessionCreate() {
@@ -472,6 +499,12 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
         ? (current.playerIds.includes(bookedByPlayerId) ? current.playerIds : [...current.playerIds, bookedByPlayerId])
         : [bookedByPlayerId],
     } : current);
+  }
+
+  function pickExistingBooker(player: Player) {
+    setSessionEditorDraft(createSessionDraft(player.id));
+    setSessionEditorStep("details");
+    setSessionEditorError("");
   }
 
   function continueWithSessionBooker(event: FormEvent<HTMLFormElement>) {
@@ -589,45 +622,56 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
       courtPayments: editingSession?.courtPayments ?? [],
       createdAt: editingSession?.createdAt ?? new Date().toISOString(),
     };
-    if (!saveSession(nextSession)) {
-      setSessionEditorError("The session could not be saved. Check the details and try again.");
+    const parsedSession = sessionSchema.safeParse(nextSession);
+    if (!parsedSession.success) {
+      setSessionEditorError(
+        parsedSession.error.issues[0]?.message ?? "The session could not be saved. Check the details and try again.",
+      );
+      return;
+    }
+    if (!saveSession(parsedSession.data)) {
+      setSessionEditorError("Only organizers and score recorders can save sessions.");
       return;
     }
 
     closeSessionEditor();
-    setSelectedSessionId(nextSession.id);
+    setSelectedSessionId(parsedSession.data.id);
     setSection("sessions");
+    showToast(editingSession ? `Updated “${parsedSession.data.name}”.` : `Created “${parsedSession.data.name}”.`);
   }
 
   function saveSession(session: BadmintonSession): boolean {
     if (!canManage) return false;
     const isExisting = sessions.some((current) => current.id === session.id);
+
+    if (isSupabaseMode && activeGroup) {
+      const singleResult = sessionSchema.safeParse(session);
+      if (!singleResult.success) return false;
+      const groupId = activeGroup.id;
+      patchWorkspaceData((data) => ({
+        ...data,
+        sessions: data.sessions.some((current) => current.id === singleResult.data.id)
+          ? data.sessions.map((current) => current.id === singleResult.data.id ? singleResult.data : current)
+          : [...data.sessions, singleResult.data],
+      }));
+      queueGroupSync(groupId, () => isExisting
+        ? apiJson(`/api/sessions/${singleResult.data.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ groupId, session: singleResult.data }),
+        })
+        : apiJson("/api/sessions", {
+          method: "POST",
+          body: JSON.stringify({ groupId, session: singleResult.data }),
+        }));
+      return true;
+    }
+
     const result = sessionsSchema.safeParse(
       isExisting
         ? sessions.map((current) => current.id === session.id ? session : current)
         : [...sessions, session],
     );
     if (!result.success) return false;
-
-    if (isSupabaseMode && activeGroup) {
-      const groupId = activeGroup.id;
-      patchWorkspaceData((data) => ({
-        ...data,
-        sessions: data.sessions.some((current) => current.id === session.id)
-          ? data.sessions.map((current) => current.id === session.id ? session : current)
-          : [...data.sessions, session],
-      }));
-      queueGroupSync(groupId, () => isExisting
-        ? apiJson(`/api/sessions/${session.id}`, {
-          method: "PATCH",
-          body: JSON.stringify({ groupId, session }),
-        })
-        : apiJson("/api/sessions", {
-          method: "POST",
-          body: JSON.stringify({ groupId, session }),
-        }));
-      return true;
-    }
 
     try {
       sessionsStore.update(() => result.data);
@@ -673,7 +717,8 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
   function recordCourtPayment(sessionId: string, fromPlayerId: string, amountPaise: number): boolean {
     if (!canManage) return false;
     const session = sessions.find((current) => current.id === sessionId);
-    if (!session || !Number.isSafeInteger(amountPaise) || amountPaise <= 0) return false;
+    if (!session || session.status === "cancelled" || fromPlayerId === session.bookedByPlayerId) return false;
+    if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) return false;
     const shares = splitCourtCost(session.courtCostPaise, session.playerIds);
     const alreadyPaid = getCourtPaidByPlayer(session, fromPlayerId);
     if (alreadyPaid + amountPaise > (shares[fromPlayerId] ?? 0)) return false;
@@ -696,7 +741,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
       }));
       queueGroupSync(groupId, () => apiJson(`/api/sessions/${sessionId}/court-payments`, {
         method: "POST",
-        body: JSON.stringify({ groupId, fromPlayerId, amountPaise }),
+        body: JSON.stringify({ id: payment.id, groupId, fromPlayerId, amountPaise }),
       }));
       return true;
     }
@@ -713,26 +758,29 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
 
   function saveMatch(match: MatchRecord): boolean {
     if (!canManage) return false;
+
+    if (isSupabaseMode && activeGroup) {
+      const singleResult = matchSchema.safeParse(match);
+      if (!singleResult.success) return false;
+      const groupId = activeGroup.id;
+      patchWorkspaceData((data) => ({
+        ...data,
+        matches: data.matches.some((current) => current.id === singleResult.data.id)
+          ? data.matches.map((current) => current.id === singleResult.data.id ? singleResult.data : current)
+          : [...data.matches, singleResult.data],
+      }));
+      queueGroupSync(groupId, () => apiJson(`/api/matches/${singleResult.data.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ groupId, match: singleResult.data }),
+      }));
+      return true;
+    }
+
     const next = matches.some((current) => current.id === match.id)
       ? matches.map((current) => current.id === match.id ? match : current)
       : [...matches, match];
     const result = matchesSchema.safeParse(next);
     if (!result.success) return false;
-
-    if (isSupabaseMode && activeGroup) {
-      const groupId = activeGroup.id;
-      patchWorkspaceData((data) => ({
-        ...data,
-        matches: data.matches.some((current) => current.id === match.id)
-          ? data.matches.map((current) => current.id === match.id ? match : current)
-          : [...data.matches, match],
-      }));
-      queueGroupSync(groupId, () => apiJson(`/api/matches/${match.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ groupId, match }),
-      }));
-      return true;
-    }
 
     try {
       matchesStore.update(() => result.data);
@@ -882,7 +930,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
       }));
       queueGroupSync(groupId, () => apiJson("/api/settlements", {
         method: "POST",
-        body: JSON.stringify({ groupId, fromPlayerId, toPlayerId, amountPaise }),
+        body: JSON.stringify({ id: payment.id, groupId, fromPlayerId, toPlayerId, amountPaise }),
       }));
       return true;
     }
@@ -943,7 +991,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
       <aside className="sidebar" aria-label="Main navigation">
         <Brand onClick={() => navigate("dashboard")} />
         <nav className="nav-group">
-          <p className="nav-caption">Workspace</p>
+          <p className="nav-caption">Scorebook</p>
           {primaryNavigation.map(({ id, label, icon: Icon }) => (
             <button
               aria-current={section === id ? "page" : undefined}
@@ -952,7 +1000,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
               onClick={() => navigate(id)}
               type="button"
             >
-              <Icon size={17} strokeWidth={1.8} />
+              <Icon size={17} strokeWidth={1.9} />
               <span>{label}</span>
             </button>
           ))}
@@ -964,7 +1012,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
             onClick={() => navigate("settings")}
             type="button"
           >
-            <Settings2 size={17} strokeWidth={1.8} />
+            <Settings2 size={17} strokeWidth={1.9} />
             <span>Settings</span>
           </button>
           <div className={`local-chip${isSupabaseMode ? " is-connected" : ""}`}>
@@ -979,7 +1027,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
           <Brand onClick={() => navigate("dashboard")} />
           <div className="mobile-header-actions">
             <span className={`mobile-local${isSupabaseMode ? " is-connected" : ""}`}>
-              {pendingSyncCount > 0 ? "Saving…" : isSupabaseMode ? activeGroup?.role ?? "Synced" : "Local mode"}
+              {pendingSyncCount > 0 ? "Saving…" : isSupabaseMode ? activeGroup?.role ?? "Synced" : "Local"}
             </span>
             <button
               aria-current={section === "settings" ? "page" : undefined}
@@ -1006,6 +1054,12 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
         </header>
 
         <main className="page-content">
+          {!isOnline && (
+            <div className="offline-banner" role="status">
+              <WifiOff size={16} />
+              <span>You’re offline. Reconnect to sync changes with your group.</span>
+            </div>
+          )}
           {storageError && isSupabaseMode && (
             <p className="form-error" role="alert">{storageError}</p>
           )}
@@ -1015,6 +1069,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
               canManage={canManage}
               onCreateSession={openSessionCreate}
               onNavigate={navigate}
+              onOpenSession={openSession}
               bettingPayments={bettingPayments}
               matches={matches}
               players={players}
@@ -1054,6 +1109,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
               onRequestDeletePlayer={requestDeletePlayer}
               onEndSession={endSession}
               onDeleteSession={deleteSession}
+              onNotify={showToast}
               onRecordCourtPayment={recordCourtPayment}
               onResolveMatch={resolveSessionMatch}
               onSaveSession={saveSession}
@@ -1071,6 +1127,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
               mode={bootstrap.mode}
               onDeleteMatch={deleteMatch}
               onGoToSessions={() => navigate("sessions")}
+              onNotify={showToast}
               onUpdateMatch={saveMatch}
               players={players}
               sessions={sessions}
@@ -1083,6 +1140,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
               matches={matches}
               mode={bootstrap.mode}
               onGoToSessions={() => navigate("sessions")}
+              onNotify={showToast}
               onRecordBettingPayment={recordBettingPayment}
               onRecordCourtPayment={recordCourtPayment}
               players={players}
@@ -1095,6 +1153,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
               groups={bootstrap.groups}
               members={bootstrap.data.members}
               mode={bootstrap.mode}
+              onNotify={showToast}
               onOpenGroupSetup={() => setShowGroupSetup(true)}
               onRegenerateInviteCode={regenerateInviteCode}
               onRemoveMember={removeMember}
@@ -1117,7 +1176,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
             onClick={() => navigate(id)}
             type="button"
           >
-            <Icon size={19} strokeWidth={1.8} />
+            <Icon size={20} strokeWidth={1.9} />
             <span>{label}</span>
           </button>
         ))}
@@ -1148,6 +1207,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
           onChangeBookerName={setSessionBookerName}
           onClose={closeSessionEditor}
           onContinueWithBooker={continueWithSessionBooker}
+          onPickExistingBooker={pickExistingBooker}
           onSave={saveSessionEditor}
           onSelectBookerId={selectSessionBookerId}
           onUpdateDraft={updateSessionDraft}
@@ -1164,6 +1224,8 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
           player={playerPendingDeletion}
         />
       )}
+
+      <ToastViewport onDismiss={dismissToast} toasts={toasts} />
     </div>
   );
 }

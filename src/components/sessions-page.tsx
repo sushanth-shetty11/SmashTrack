@@ -2,7 +2,9 @@
 
 import { ArrowRight, CalendarDays, Check, CirclePlus, Pencil, ShieldAlert, Trash2, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import ConfirmDialog from "@/components/confirm-dialog";
 import SessionWorkflow from "@/components/session-workflow";
+import type { ToastTone } from "@/hooks/use-toast";
 import {
   canDeleteSession,
   formatPaise,
@@ -35,6 +37,7 @@ export default function SessionsPage({
   onSaveSession,
   onStartMatch,
   onUpdateStatus,
+  onNotify,
   players,
   selectedSessionId,
   sessions,
@@ -56,6 +59,7 @@ export default function SessionsPage({
   onSaveSession: (session: BadmintonSession) => boolean | Promise<boolean>;
   onStartMatch: (sessionId: string, match: MatchRecord) => boolean | Promise<boolean>;
   onUpdateStatus: (sessionId: string, status: SessionStatus) => boolean | Promise<boolean>;
+  onNotify: (message: string, tone?: ToastTone) => void;
   players: Player[];
   selectedSessionId: string | null;
   sessions: BadmintonSession[];
@@ -64,21 +68,44 @@ export default function SessionsPage({
   const [paymentTarget, setPaymentTarget] = useState<{ sessionId: string; playerId: string; duePaise: number } | null>(null);
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentError, setPaymentError] = useState("");
+  const [confirmState, setConfirmState] = useState<{
+    kind: "cancel" | "delete";
+    session: BadmintonSession;
+  } | null>(null);
 
-  async function changeStatus(session: BadmintonSession, status: SessionStatus) {
-    if (status === "cancelled" && !window.confirm("Cancel this session? Its expense records will remain available.")) return;
-    if (!(await onUpdateStatus(session.id, status))) setError("The session status could not be saved.");
+  function requestCancelSession(session: BadmintonSession) {
+    setConfirmState({ kind: "cancel", session });
   }
 
-  async function requestDeleteSession(session: BadmintonSession) {
+  function requestDeleteSession(session: BadmintonSession) {
     const relatedMatchCount = matches.filter((match) => match.sessionId === session.id).length;
     if (!canDeleteSession(session, relatedMatchCount)) {
       setError("Sessions with matches or recorded payments are kept as financial history.");
       return;
     }
-    if (!window.confirm(`Permanently delete “${session.name}”? This cannot be undone.`)) return;
-    if (!(await onDeleteSession(session.id))) setError("The session could not be deleted.");
-    else setError("");
+    setConfirmState({ kind: "delete", session });
+  }
+
+  async function handleConfirmAction() {
+    if (!confirmState) return;
+    const { kind, session } = confirmState;
+    setConfirmState(null);
+    if (kind === "cancel") {
+      if (!(await onUpdateStatus(session.id, "cancelled"))) {
+        setError("The session status could not be saved.");
+      } else {
+        setError("");
+        onNotify(`Cancelled “${session.name}”.`, "info");
+      }
+      return;
+    }
+
+    if (!(await onDeleteSession(session.id))) {
+      setError("The session could not be deleted.");
+    } else {
+      setError("");
+      onNotify(`Deleted “${session.name}”.`);
+    }
   }
 
   function openPayment(sessionId: string, playerId: string, duePaise: number) {
@@ -100,6 +127,7 @@ export default function SessionsPage({
       return;
     }
     setPaymentTarget(null);
+    onNotify(`${formatPaise(amountPaise)} court payment recorded.`);
   }
 
   const orderedSessions = [...sessions].sort((a, b) =>
@@ -115,8 +143,9 @@ export default function SessionsPage({
         onAddPlayer={onAddPlayer}
         onBack={() => onSelectSession(null)}
         onEditPlayer={onEditPlayer}
-        onRequestDeletePlayer={onRequestDeletePlayer}
         onEndSession={onEndSession}
+        onNotify={onNotify}
+        onRequestDeletePlayer={onRequestDeletePlayer}
         onResolveMatch={onResolveMatch}
         onStartMatch={onStartMatch}
         onUpdateSession={onSaveSession}
@@ -131,15 +160,15 @@ export default function SessionsPage({
       <div className="page-heading">
         <div>
           <p className="eyebrow">COURT BOOKINGS & ATTENDANCE</p>
-          <h1>Sessions</h1>
-          <p>Set the court, invite the group, split the cost. History with matches or payments is preserved.</p>
+          <h1>SESSIONS</h1>
+          <p>Set the court, confirm players, and run matches inside one session.</p>
         </div>
         {canManage && <button className="button button-primary" onClick={onCreateSession} type="button"><CirclePlus size={15} />New session</button>}
       </div>
 
       {mode === "local" && (
         <div className="local-notice" role="status">
-          <ShieldAlert size={15} />
+          <ShieldAlert size={16} />
           <span><strong>Local development mode.</strong> Sessions and payment entries are stored only in this browser.</span>
         </div>
       )}
@@ -150,7 +179,7 @@ export default function SessionsPage({
           <CalendarDays size={20} />
           <strong>{activePlayers.length === 0 ? "Start with a court booking" : "No sessions booked yet"}</strong>
           <p>{activePlayers.length === 0
-            ? "Enter the court booker’s name first. If they’re new, they’ll be added to your player list."
+            ? "Pick or type the court booker’s name first to start a session."
             : "Create a session to set the court cost, choose attendees, and calculate each person’s share."}</p>
           {canManage && <button className="button button-primary" onClick={onCreateSession} type="button"><CirclePlus size={15} />Create first session</button>}
         </div>
@@ -171,7 +200,7 @@ export default function SessionsPage({
                 <div>
                   <div className="session-title-line">
                     <h2>{session.name}</h2>
-                    <span className={`session-status status-${session.status}`}>{session.status === "active" ? "In progress" : session.status}</span>
+                    <span className={`session-status status-${session.status}`}>{session.status === "active" ? "Live" : session.status}</span>
                   </div>
                   <p>{formatSessionDate(session.sessionDate)} · {session.startTime}–{session.endTime}</p>
                 </div>
@@ -183,46 +212,60 @@ export default function SessionsPage({
               <div className="session-metrics">
                 <div><span>Court cost</span><strong>{formatPaise(session.courtCostPaise)}</strong></div>
                 <div><span>Attending</span><strong>{session.playerIds.length} players</strong></div>
-                <div><span>Default match amount</span><strong>{formatPaise(session.defaultBetPaise)}</strong></div>
+                <div><span>Default bet</span><strong>{formatPaise(session.defaultBetPaise)}</strong></div>
                 <div><span>Paid by</span><strong>{booker?.name ?? "Unknown player"}</strong></div>
               </div>
 
               <div className="court-ledger">
                 <div className="court-ledger-heading">
-                  <div><h3>Court expense split</h3><span>{formatPaise(amountReceived)} of {formatPaise(amountToReceive)} received by {booker?.name ?? "the booker"}</span></div>
-                  <span className="court-share-total">{formatPaise(session.courtCostPaise)} total</span>
+                  <div>
+                    <h3>COURT EXPENSE SPLIT</h3>
+                    <span>
+                      {session.status === "cancelled"
+                        ? "Session cancelled · no court reimbursements owed"
+                        : `${formatPaise(amountReceived)} of ${formatPaise(amountToReceive)} received by ${booker?.name ?? "the booker"}`}
+                    </span>
+                  </div>
+                  <span className="court-share-total">{session.status === "cancelled" ? "₹0 due" : `${formatPaise(session.courtCostPaise)} total`}</span>
                 </div>
-                <div className="court-rows">
-                  {session.playerIds.map((playerId) => {
-                    const player = players.find((item) => item.id === playerId);
-                    const sharePaise = shares[playerId] ?? 0;
-                    const paidPaise = getCourtPaidByPlayer(session, playerId);
-                    const isBooker = playerId === session.bookedByPlayerId;
-                    const duePaise = Math.max(0, sharePaise - paidPaise);
-                    const isSettled = isBooker || duePaise === 0;
-                    return (
-                      <div className="court-row" key={playerId}>
-                        <span className="player-avatar">{player ? getPlayerInitials(player.name) : "?"}</span>
-                        <span className="court-player-copy"><strong>{player?.name ?? "Removed player"}</strong><span>Share {formatPaise(sharePaise)}{isBooker ? " · paid upfront" : ""}</span></span>
-                        <span className={`court-payment-status${isSettled ? " paid" : paidPaise ? " partial" : ""}`}>
-                          {isBooker ? "Booker" : duePaise === 0 ? "Paid" : paidPaise > 0 ? `${formatPaise(paidPaise)} paid` : "Unpaid"}
-                        </span>
-                        {canManage && !isBooker && duePaise > 0 && (
-                          <button className="text-action" onClick={() => openPayment(session.id, playerId, duePaise)} type="button">Record payment</button>
-                        )}
-                        {!isBooker && duePaise === 0 && paidPaise > 0 && <span className="court-due">Settled</span>}
-                      </div>
-                    );
-                  })}
-                </div>
+                {session.status !== "cancelled" && (
+                  <div className="court-rows">
+                    {session.playerIds.map((playerId) => {
+                      const player = players.find((item) => item.id === playerId);
+                      const sharePaise = shares[playerId] ?? 0;
+                      const paidPaise = getCourtPaidByPlayer(session, playerId);
+                      const isBooker = playerId === session.bookedByPlayerId;
+                      const duePaise = Math.max(0, sharePaise - paidPaise);
+                      const isSettled = isBooker || duePaise === 0;
+                      return (
+                        <div className="court-row" key={playerId}>
+                          <span className="player-avatar">{player ? getPlayerInitials(player.name) : "?"}</span>
+                          <span className="court-player-copy"><strong>{player?.name ?? "Removed player"}</strong><span>Share {formatPaise(sharePaise)}{isBooker ? " · paid upfront" : ""}</span></span>
+                          <span className={`court-payment-status${isSettled ? " paid" : paidPaise ? " partial" : ""}`}>
+                            {isBooker ? "Booker" : duePaise === 0 ? "Paid" : paidPaise > 0 ? `${formatPaise(paidPaise)} paid` : "Unpaid"}
+                          </span>
+                          {canManage && !isBooker && duePaise > 0 && (
+                            <button className="text-action" onClick={() => openPayment(session.id, playerId, duePaise)} type="button">Record</button>
+                          )}
+                          {!isBooker && duePaise === 0 && paidPaise > 0 && <span className="court-due">Settled</span>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div className="session-card-footer">
-                <span>{session.playerIds.length} attending · {session.status === "scheduled" ? "Not started" : session.status === "active" ? "Changes locked" : "Session closed"}</span>
+                <span>{session.playerIds.length} attending · {session.status === "scheduled" ? "Not started" : session.status === "active" ? "In progress" : "Session closed"}</span>
                 <div>
-                  {canManage && session.status === "scheduled" && <button className="text-action" onClick={() => changeStatus(session, "cancelled")} type="button">Cancel session</button>}
+                  {canManage && session.status === "scheduled" && <button className="text-action" onClick={() => requestCancelSession(session)} type="button">Cancel session</button>}
                   {canManage && canDeleteSession(session, matches.filter((match) => match.sessionId === session.id).length) && <button aria-label={`Delete ${session.name}`} className="icon-button delete-session-button" onClick={() => requestDeleteSession(session)} title="Delete session" type="button"><Trash2 size={15} /></button>}
-                  {session.status !== "cancelled" && (canManage || session.status === "completed") && <button className="button button-primary" onClick={() => onSelectSession(session.id)} type="button">{session.status === "completed" ? "View summary" : session.status === "active" ? "Open live session" : "Continue setup"}<ArrowRight size={14} /></button>}
+                  {session.status !== "cancelled" && (canManage || session.status === "completed" || session.status === "active") && (
+                    <button className="button button-primary" onClick={() => onSelectSession(session.id)} type="button">
+                      {session.status === "completed" ? "View summary" : session.status === "active" ? "Open live session" : "Continue setup"}
+                      <ArrowRight size={14} />
+                    </button>
+                  )}
                 </div>
               </div>
             </article>
@@ -252,6 +295,21 @@ export default function SessionsPage({
           </section>
         </div>
       )}
+
+      <ConfirmDialog
+        cancelLabel={confirmState?.kind === "cancel" ? "Keep session" : "Cancel"}
+        confirmLabel={confirmState?.kind === "cancel" ? "Cancel session" : "Delete session"}
+        description={
+          confirmState?.kind === "cancel"
+            ? `Cancel “${confirmState.session.name}”? Its expense records will remain available.`
+            : `Permanently delete “${confirmState?.session.name ?? ""}”? This cannot be undone.`
+        }
+        onCancel={() => setConfirmState(null)}
+        onConfirm={handleConfirmAction}
+        open={confirmState !== null}
+        title={confirmState?.kind === "cancel" ? "Cancel this session?" : "Delete this session?"}
+        tone={confirmState?.kind === "delete" ? "danger" : "primary"}
+      />
     </>
   );
 }

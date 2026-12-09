@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#FAF5E8" />
+    <title>SmashTrack · Offline</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: #faf5e8;
+        color: #1f2428;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      .card {
+        max-width: 380px;
+        width: 100%;
+        background: #fffdf8;
+        border: 2px solid #1f4388;
+        border-radius: 10px;
+        padding: 24px;
+        box-shadow: 0 8px 24px rgba(31, 67, 136, 0.08);
+      }
+      .eyebrow {
+        color: #c93b2b;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        margin: 0 0 8px;
+      }
+      h1 {
+        color: #1f4388;
+        font-size: 24px;
+        margin: 0 0 10px;
+      }
+      p {
+        color: #5e6560;
+        font-size: 14px;
+        line-height: 1.55;
+        margin: 0 0 18px;
+      }
+      button {
+        width: 100%;
+        min-height: 46px;
+        border: 0;
+        border-radius: 6px;
+        background: #c93b2b;
+        color: #fff;
+        font-size: 14px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <p class="eyebrow">COURTSIDE SCOREBOOK</p>
+      <h1>You’re offline</h1>
+      <p>SmashTrack needs a connection to sync shared group matches and balances. Reconnect to Wi-Fi or mobile data and try again.</p>
+      <button onclick="window.location.reload()" type="button">Try again</button>
+    </main>
+  </body>
+</html>

@@ -27,7 +27,6 @@ export async function PATCH(
 
   const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (parsed.data.name !== undefined) updates.name = parsed.data.name;
-  if (parsed.data.skillRating !== undefined) updates.skill_rating = parsed.data.skillRating;
   if (parsed.data.isActive !== undefined) updates.is_active = parsed.data.isActive;
 
   const { data, error } = await auth.supabase
@@ -35,7 +34,7 @@ export async function PATCH(
     .update(updates)
     .eq("group_id", parsed.data.groupId)
     .eq("id", playerId)
-    .select("id, name, skill_rating, is_active, created_at")
+    .select("id, name, is_active, created_at")
     .single();
 
   if (error || !data) {
@@ -59,24 +58,28 @@ export async function DELETE(
   const auth = await requireManageGroupContext(groupId);
   if ("errorResponse" in auth) return auth.errorResponse;
 
-  // Remove the player from any scheduled sessions where they are not the court booker.
+  // Remove the player from any scheduled sessions where they are not the court booker in batched queries.
   const { data: scheduledSessions } = await auth.supabase
     .from("sessions")
     .select("id, booked_by_player_id")
     .eq("group_id", groupId)
     .eq("status", "scheduled");
 
-  for (const session of scheduledSessions ?? []) {
-    if (session.booked_by_player_id === playerId) continue;
+  const nonBookerSessionIds = (scheduledSessions ?? [])
+    .filter((session) => session.booked_by_player_id !== playerId)
+    .map((session) => session.id as string);
+
+  if (nonBookerSessionIds.length > 0) {
     const { data: deletedRows } = await auth.supabase
       .from("session_players")
       .delete()
       .eq("group_id", groupId)
-      .eq("session_id", session.id)
       .eq("player_id", playerId)
-      .select("player_id");
+      .in("session_id", nonBookerSessionIds)
+      .select("session_id");
 
-    if (deletedRows && deletedRows.length > 0) {
+    const affectedSessionIds = [...new Set((deletedRows ?? []).map((row) => row.session_id as string))];
+    if (affectedSessionIds.length > 0) {
       await auth.supabase
         .from("sessions")
         .update({
@@ -88,7 +91,7 @@ export async function DELETE(
           updated_at: new Date().toISOString(),
         })
         .eq("group_id", groupId)
-        .eq("id", session.id);
+        .in("id", affectedSessionIds);
     }
   }
 

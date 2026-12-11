@@ -2,10 +2,10 @@
 
 import { ArrowRight, BadgeIndianRupee, CalendarDays, Shuttlecock, Trophy, UsersRound } from "lucide-react";
 import { useMemo } from "react";
-import { SkillRating, Stat, type Section } from "@/components/ui-primitives";
+import { Stat, type Section } from "@/components/ui-primitives";
 import { formatPaise, formatSessionDate, type BadmintonSession } from "@/lib/finance";
 import type { MatchRecord } from "@/lib/matches";
-import { getPlayerInitials, skillNames, type Player } from "@/lib/players";
+import { getPlayerInitials, type Player } from "@/lib/players";
 import {
   getBettingBalances,
   getBettingOutstandingPaise,
@@ -137,8 +137,7 @@ export default function DashboardPage({
                 <div className="roster-line" key={player.id}>
                   <span className="player-avatar">{getPlayerInitials(player.name)}</span>
                   <span className="roster-name">{player.name}</span>
-                  <SkillRating rating={player.skillRating} />
-                  <span className="skill-label">{skillNames[player.skillRating]}</span>
+                  <span className="roster-status-pill">Active</span>
                 </div>
               ))}
             </div>
@@ -172,7 +171,7 @@ export default function DashboardPage({
       </div>
 
       <section className="dashboard-leaderboard">
-        <div className="section-title-row"><div><h2>PLAYER LEADERS</h2><p>Results, not ratings. Skill levels stay manual.</p></div></div>
+        <div className="section-title-row"><div><h2>PLAYER LEADERS</h2><p>Across completed matches in your roster.</p></div></div>
         {completedMatches.length === 0 ? (
           <div className="leaderboard-empty">Leaderboards appear after the group records its first completed match.</div>
         ) : (

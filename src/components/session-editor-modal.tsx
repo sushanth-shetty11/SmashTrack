@@ -77,7 +77,7 @@ export default function SessionEditorModal({
   return (
     <div
       className="modal-backdrop"
-      onMouseDown={(event) => {
+      onPointerDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
@@ -143,7 +143,7 @@ export default function SessionEditorModal({
               </div>
               <button aria-label="Close dialog" className="icon-button" onClick={onClose} type="button"><X size={17} /></button>
             </div>
-            <form onSubmit={saveFormPrevent(onSave)}>
+            <form onSubmit={onSave}>
               <div className="field">
                 <label htmlFor="session-name">Session name <span className="field-hint">Optional</span></label>
                 <input id="session-name" maxLength={80} onChange={(event) => onUpdateDraft("name", event.target.value)} placeholder="Sunday Badminton" value={draft.name} />
@@ -193,8 +193,4 @@ export default function SessionEditorModal({
       </section>
     </div>
   );
-}
-
-function saveFormPrevent(handler: (event: FormEvent<HTMLFormElement>) => void) {
-  return (event: FormEvent<HTMLFormElement>) => handler(event);
 }

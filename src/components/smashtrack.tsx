@@ -43,6 +43,7 @@ import { matchSchema, matchesSchema, type MatchRecord } from "@/lib/matches";
 import { getPlayerInitials, playerFormSchema, type Player } from "@/lib/players";
 import {
   bettingPaymentsSchema,
+  filterSettlementsAfterSessionDeletion,
   getCourtPaidByPlayer,
   getNetBettingSuggestions,
 } from "@/lib/settlement";
@@ -116,7 +117,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
   const [playerPendingDeletion, setPlayerPendingDeletion] = useState<Player | null>(null);
   const [playerDeleteBlocker, setPlayerDeleteBlocker] = useState("");
   const [playerDeleteError, setPlayerDeleteError] = useState("");
-  const [playerDialogDefaults, setPlayerDialogDefaults] = useState({ name: "", skillRating: 1, isActive: true });
+  const [playerDialogDefaults, setPlayerDialogDefaults] = useState({ name: "", isActive: true });
   const [storageError, setStorageError] = useState("");
   const [search, setSearch] = useState("");
 
@@ -243,18 +244,18 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
   function openAddPlayer() {
     if (!canManage) return;
     setEditingPlayerId(null);
-    setPlayerDialogDefaults({ name: "", skillRating: 1, isActive: true });
+    setPlayerDialogDefaults({ name: "", isActive: true });
     setIsPlayerDialogOpen(true);
   }
 
   function openEditPlayer(player: Player) {
     if (!canManage) return;
     setEditingPlayerId(player.id);
-    setPlayerDialogDefaults({ name: player.name, skillRating: player.skillRating, isActive: player.isActive });
+    setPlayerDialogDefaults({ name: player.name, isActive: player.isActive });
     setIsPlayerDialogOpen(true);
   }
 
-  function savePlayer(draft: { name: string; skillRating: number; isActive: boolean }): boolean {
+  function savePlayer(draft: { name: string; isActive: boolean }): boolean {
     if (isSupabaseMode && activeGroup) {
       const groupId = activeGroup.id;
       const targetPlayerId = editingPlayerId;
@@ -262,7 +263,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
         patchWorkspaceData((data) => ({
           ...data,
           players: data.players.map((player) => player.id === targetPlayerId
-            ? { ...player, name: draft.name, skillRating: draft.skillRating, isActive: draft.isActive }
+            ? { ...player, name: draft.name, isActive: draft.isActive }
             : player),
         }));
         queueGroupSync(
@@ -272,7 +273,6 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
             body: JSON.stringify({
               groupId,
               name: draft.name,
-              skillRating: draft.skillRating,
               isActive: draft.isActive,
             }),
           }),
@@ -283,7 +283,6 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
         const newPlayer: Player = {
           id: crypto.randomUUID(),
           name: draft.name,
-          skillRating: draft.skillRating,
           isActive: true,
           createdAt: new Date().toISOString(),
         };
@@ -297,7 +296,6 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
             id: newPlayer.id,
             groupId,
             name: newPlayer.name,
-            skillRating: newPlayer.skillRating,
           }),
         }));
         showToast(`Added ${newPlayer.name}.`);
@@ -309,14 +307,13 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     try {
       if (editingPlayerId) {
         playersStore.update((current) => current.map((player) => player.id === editingPlayerId
-          ? { ...player, name: draft.name, skillRating: draft.skillRating, isActive: draft.isActive }
+          ? { ...player, name: draft.name, isActive: draft.isActive }
           : player));
         showToast(`Updated ${draft.name}.`);
       } else {
         playersStore.update((current) => [...current, {
           id: crypto.randomUUID(),
           name: draft.name,
-          skillRating: draft.skillRating,
           isActive: true,
           createdAt: new Date().toISOString(),
         }]);
@@ -499,7 +496,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
 
   function continueWithSessionBooker(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const result = playerFormSchema.safeParse({ name: sessionBookerName, skillRating: 1 });
+    const result = playerFormSchema.safeParse({ name: sessionBookerName });
     if (!result.success) {
       setSessionEditorError(result.error.issues[0]?.message ?? "Enter the court booker’s name.");
       return;
@@ -514,7 +511,6 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
       : {
         id: crypto.randomUUID(),
         name: result.data.name,
-        skillRating: 1,
         isActive: true,
         createdAt: new Date().toISOString(),
       };
@@ -541,7 +537,6 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
             id: booker.id,
             groupId,
             name: booker.name,
-            skillRating: booker.skillRating,
           }),
         }));
       }
@@ -705,6 +700,58 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
       sessionsStore.update((current) => current.filter((item) => item.id !== sessionId));
       return true;
     } catch {
+      return false;
+    }
+  }
+
+  function deleteSessionSummary(sessionId: string): boolean {
+    if (!canManage) return false;
+    const session = sessions.find((item) => item.id === sessionId);
+    if (!session) return false;
+
+    const deletedSessionMatches = matches.filter((match) => match.sessionId === sessionId);
+    const remainingMatches = matches.filter((match) => match.sessionId !== sessionId);
+    const { remainingPayments } = filterSettlementsAfterSessionDeletion(
+      remainingMatches,
+      bettingPayments,
+      session,
+      deletedSessionMatches,
+    );
+
+    if (isSupabaseMode && activeGroup) {
+      const groupId = activeGroup.id;
+      patchWorkspaceData((data) => ({
+        ...data,
+        sessions: data.sessions.filter((item) => item.id !== sessionId),
+        matches: data.matches.filter((match) => match.sessionId !== sessionId),
+        bettingPayments: remainingPayments,
+      }));
+      if (selectedSessionId === sessionId) {
+        setSelectedSessionId(null);
+      }
+      queueGroupSync(groupId, () => apiJson(`/api/sessions/${sessionId}`, {
+        method: "DELETE",
+        body: JSON.stringify({ groupId, deleteSummary: true }),
+      }));
+      return true;
+    }
+
+    try {
+      matchesStore.update(() => remainingMatches);
+      bettingPaymentsStore.update(() => remainingPayments);
+      sessionsStore.update((current) => current.filter((item) => item.id !== sessionId));
+      if (selectedSessionId === sessionId) {
+        setSelectedSessionId(null);
+      }
+      return true;
+    } catch {
+      try {
+        matchesStore.update(() => matches);
+        bettingPaymentsStore.update(() => bettingPayments);
+        sessionsStore.update(() => sessions);
+      } catch {
+        return false;
+      }
       return false;
     }
   }
@@ -1071,6 +1118,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
               onRequestDeletePlayer={requestDeletePlayer}
               onEndSession={endSession}
               onDeleteSession={deleteSession}
+              onDeleteSummary={deleteSessionSummary}
               onNotify={showToast}
               onRecordCourtPayment={recordCourtPayment}
               onResolveMatch={resolveSessionMatch}
@@ -1141,7 +1189,6 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
           editingPlayerId={editingPlayerId}
           initialIsActive={playerDialogDefaults.isActive}
           initialName={playerDialogDefaults.name}
-          initialSkillRating={playerDialogDefaults.skillRating}
           key={editingPlayerId ?? "new-player"}
           onClose={() => setIsPlayerDialogOpen(false)}
           onSave={savePlayer}

@@ -70,10 +70,11 @@ export function splitCourtCost(totalPaise: number, playerIds: string[]): Record<
 
   const baseShare = Math.floor(totalPaise / playerIds.length);
   const remainder = totalPaise % playerIds.length;
-  return Object.fromEntries(playerIds.map((playerId, index) => [
-    playerId,
-    baseShare + (index < remainder ? 1 : 0),
-  ]));
+  // Match PostgreSQL `row_number() over (order by sp.player_id)` ASCII/UUID order so UI shares match DB triggers.
+  const orderedIds = [...playerIds].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return Object.fromEntries(
+    orderedIds.map((playerId, index) => [playerId, baseShare + (index < remainder ? 1 : 0)]),
+  );
 }
 
 export function parseRupeesToPaise(value: string): number | null {

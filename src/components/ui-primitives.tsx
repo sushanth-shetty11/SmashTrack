@@ -16,16 +16,6 @@ export function Brand({ onClick }: { onClick: () => void }) {
   );
 }
 
-export function SkillRating({ rating }: { rating: number }) {
-  return (
-    <span className="skill-dots" aria-label={`Skill rating ${rating} out of 5`}>
-      {[1, 2, 3, 4, 5].map((value) => (
-        <span className={`skill-dot${value <= rating ? " filled" : ""}`} key={value} />
-      ))}
-    </span>
-  );
-}
-
 export function Stat({ label, value, detail }: { label: string; value: string | number; detail: string }) {
   return (
     <div className="stat-item">

@@ -17,7 +17,6 @@ import {
 type GroupRow = {
   id: string;
   name: string;
-  invite_code: string | null;
   role: GroupRole;
   created_at: string;
 };
@@ -25,7 +24,6 @@ type GroupRow = {
 type PlayerRow = {
   id: string;
   name: string;
-  skill_rating: number;
   is_active: boolean;
   created_at: string;
 };
@@ -98,11 +96,10 @@ type SettlementRow = {
   created_at: string;
 };
 
-export function mapGroupRow(row: GroupRow): GroupSummary {
+function mapGroupRow(row: GroupRow): GroupSummary {
   return {
     id: row.id,
     name: row.name,
-    inviteCode: row.invite_code,
     role: row.role,
     createdAt: row.created_at,
   };
@@ -112,13 +109,12 @@ export function mapPlayerRow(row: PlayerRow): Player {
   return {
     id: row.id,
     name: row.name,
-    skillRating: Number(row.skill_rating),
     isActive: row.is_active,
     createdAt: row.created_at,
   };
 }
 
-export async function loadGroupWorkspaceData(
+async function loadGroupWorkspaceData(
   supabase: Awaited<ReturnType<typeof createSupabaseServerClient>>,
   groupId: string,
 ): Promise<WorkspaceData> {
@@ -134,7 +130,7 @@ export async function loadGroupWorkspaceData(
   ] = await Promise.all([
     supabase
       .from("players")
-      .select("id, name, skill_rating, is_active, created_at")
+      .select("id, name, is_active, created_at")
       .eq("group_id", groupId)
       .order("created_at", { ascending: true }),
     supabase
@@ -297,7 +293,7 @@ export async function loadGroupWorkspaceData(
     createdAt: row.created_at,
   }));
 
-  return { players, sessions, matches, bettingPayments, members: [] };
+  return { players, sessions, matches, bettingPayments };
 }
 
 export async function getWorkspaceBootstrap(requestedGroupId?: string | null): Promise<WorkspaceBootstrap> {
@@ -396,7 +392,7 @@ export async function getWorkspaceBootstrap(requestedGroupId?: string | null): P
   };
 }
 
-export async function requireAuthenticatedContext() {
+async function requireAuthenticatedContext() {
   if (!isSupabaseConfigured()) {
     return {
       errorResponse: NextResponse.json({ error: "Supabase is not configured." }, { status: 503 }),

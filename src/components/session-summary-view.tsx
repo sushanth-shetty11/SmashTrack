@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, Check, Copy } from "lucide-react";
+import { ArrowRight, Award, Check, Copy, Trash2 } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   formatPaise,
@@ -8,15 +8,14 @@ import {
   splitCourtCost,
   type BadmintonSession,
 } from "@/lib/finance";
-import { calculateBettingTransactions, type MatchRecord } from "@/lib/matches";
+import { calculateBettingTransactions, formatPairNames, type MatchRecord } from "@/lib/matches";
 import type { Player } from "@/lib/players";
 import {
-  getBalances,
   getCourtPaidByPlayer,
   getCourtSuggestions,
   getNetBettingSuggestions,
 } from "@/lib/settlement";
-import { calculatePlayerStatistics } from "@/lib/statistics";
+import { calculateSessionMvp, summarizeMatchBetting } from "@/lib/statistics";
 
 export function SummaryMatchCard({
   match,
@@ -26,15 +25,24 @@ export function SummaryMatchCard({
   playerName: (id: string) => string;
 }) {
   const transactions = calculateBettingTransactions(match);
+  const pairA = formatPairNames(match.teamAPlayerIds, playerName);
+  const pairB = formatPairNames(match.teamBPlayerIds, playerName);
+  const resultLabel = match.status === "in_progress"
+    ? "In progress"
+    : match.status === "abandoned"
+      ? "Cancelled"
+      : `${match.winningTeam === "A" ? pairA : pairB} won`;
+
   return (
     <details className="workflow-match-summary">
       <summary>
         <strong>Match {match.matchNumber}</strong>
-        <span>{match.status === "in_progress" ? "In progress" : match.status === "abandoned" ? "Cancelled" : `Team ${match.winningTeam} won`}</span>
+        <span className={match.status === "completed" ? `summary-match-winner winner-${match.winningTeam?.toLowerCase()}` : ""}>
+          {resultLabel}
+        </span>
       </summary>
       <div className="workflow-match-summary-body">
-        <p>Team A: {match.teamAPlayerIds.map(playerName).join(" + ")}</p>
-        <p>Team B: {match.teamBPlayerIds.map(playerName).join(" + ")}</p>
+        <p>{pairA} vs {pairB}</p>
         {match.bettingPairs.map((pair) => (
           <p key={pair.id}>{playerName(pair.playerAId)} vs {playerName(pair.playerBId)} · {formatPaise(pair.amountPaise)}</p>
         ))}
@@ -48,7 +56,7 @@ export function SummaryMatchCard({
   );
 }
 
-export function SuggestedTransfers({
+function SuggestedTransfers({
   title,
   payments,
   playerName,
@@ -83,19 +91,37 @@ export default function SessionSummaryView({
   players,
   matches,
   footer,
+  canDeleteSummary = false,
   onCopyCode,
+  onDeleteSummary,
 }: {
   session: BadmintonSession;
   players: Player[];
   matches: MatchRecord[];
   footer?: ReactNode;
+  canDeleteSummary?: boolean;
   onCopyCode?: (code: string) => void;
+  onDeleteSummary?: () => void;
 }) {
   const [copiedCode, setCopiedCode] = useState(false);
+
+  const playerMap = useMemo(
+    () => new Map(players.map((player) => [player.id, player.name])),
+    [players],
+  );
+
+  function playerName(id: string) {
+    return playerMap.get(id) ?? "Removed player";
+  }
 
   const orderedMatches = useMemo(
     () => [...matches].filter((match) => match.sessionId === session.id).sort((a, b) => a.matchNumber - b.matchNumber),
     [matches, session.id],
+  );
+
+  const completedMatchCount = useMemo(
+    () => orderedMatches.filter((match) => match.status === "completed").length,
+    [orderedMatches],
   );
 
   const attendingPlayers = useMemo(
@@ -105,21 +131,21 @@ export default function SessionSummaryView({
     [players, session.playerIds],
   );
 
-  const transactions = useMemo(
-    () => orderedMatches.flatMap((match) => calculateBettingTransactions(match)),
-    [orderedMatches],
+  const mvpResult = useMemo(
+    () => calculateSessionMvp(session.playerIds, orderedMatches, (id) => playerMap.get(id) ?? "Removed player"),
+    [orderedMatches, playerMap, session.playerIds],
   );
-  const bettingBalances = useMemo(() => getBalances(transactions), [transactions]);
+
+  const bettingStats = useMemo(() => summarizeMatchBetting(orderedMatches), [orderedMatches]);
   const courtShares = useMemo(
     () => (session.playerIds.length > 0 ? splitCourtCost(session.courtCostPaise, session.playerIds) : {}),
     [session.courtCostPaise, session.playerIds],
   );
   const courtSuggestions = useMemo(() => getCourtSuggestions([session]), [session]);
-  const bettingSuggestions = useMemo(() => getNetBettingSuggestions(orderedMatches), [orderedMatches]);
-
-  function playerName(id: string) {
-    return players.find((player) => player.id === id)?.name ?? "Removed player";
-  }
+  const bettingSuggestions = useMemo(
+    () => getNetBettingSuggestions(orderedMatches),
+    [orderedMatches],
+  );
 
   async function handleCopySummaryCode() {
     if (!session.summaryCode) return;
@@ -147,7 +173,7 @@ export default function SessionSummaryView({
         <div>
           <p className="eyebrow">SESSION SUMMARY</p>
           <h2>{session.name}</h2>
-          <p>{formatSessionDate(session.sessionDate)} · {session.startTime}–{session.endTime} · {orderedMatches.length} matches · {session.playerIds.length} players</p>
+          <p>{formatSessionDate(session.sessionDate)} · {session.startTime}–{session.endTime} · {completedMatchCount} match{completedMatchCount === 1 ? "" : "es"} · {session.playerIds.length} players</p>
         </div>
         <span className={`session-status status-${session.status}`}>{statusLabel}</span>
       </div>
@@ -155,8 +181,8 @@ export default function SessionSummaryView({
       {session.summaryCode && (
         <div className="summary-share-bar">
           <div>
-            <strong>Session view code</strong>
-            <span>Anyone can enter this code on the sign-in page to view this summary.</span>
+            <strong>Summary code</strong>
+            <span>Use on the sign-in screen to view this summary.</span>
           </div>
           <div className="summary-share-controls">
             <code className="invite-code-pill">{session.summaryCode}</code>
@@ -168,10 +194,34 @@ export default function SessionSummaryView({
         </div>
       )}
 
+      <section className={`summary-mvp-card${mvpResult.winners.length > 0 ? " has-mvp" : ""}`}>
+        <div className="summary-mvp-head">
+          <span className="summary-mvp-badge">
+            <Award size={15} />
+            {mvpResult.winners.length > 1 ? "Shared Session MVP" : "Session MVP"}
+          </span>
+        </div>
+        {mvpResult.winners.length > 0 ? (
+          <div className="summary-mvp-winners">
+            {mvpResult.winners.map((winner) => (
+              <div className="summary-mvp-winner-row" key={winner.playerId}>
+                <strong>{winner.name}</strong>
+                <span>{winner.wins}W–{winner.losses}L · {winner.winPercentage.toFixed(0)}% win rate · {winner.matchesPlayed} played</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="summary-mvp-pending">
+            <strong>MVP not decided – insufficient matches</strong>
+            <span>Needs at least {mvpResult.eligibleMinimumMatches} completed matches by a player.</span>
+          </div>
+        )}
+      </section>
+
       <div className="summary-match-list">
-        <h3>Match results and payments</h3>
+        <h3>Matches</h3>
         {orderedMatches.length === 0 ? (
-          <p className="summary-empty">No matches have been played in this session.</p>
+          <p className="summary-empty">No matches were played in this session.</p>
         ) : (
           orderedMatches.map((match) => <SummaryMatchCard key={match.id} match={match} playerName={playerName} />)
         )}
@@ -179,26 +229,23 @@ export default function SessionSummaryView({
 
       <section className="summary-player-results">
         <div className="summary-section-heading">
-          <h3>Player results</h3>
-          <span>Completed matches only · skill ratings stay manual</span>
+          <h3>Player standings</h3>
+          <span>Completed matches in this session</span>
         </div>
         <div className="summary-result-header">
           <span>Player</span>
-          <span>Skill</span>
+          <span>Played</span>
           <span>W–L</span>
-          <span>Win rate</span>
+          <span>Win %</span>
         </div>
-        {attendingPlayers.map((player) => {
-          const stats = calculatePlayerStatistics(player.id, orderedMatches, [session], []);
-          return (
-            <div className="summary-result-row" key={player.id}>
-              <strong>{player.name}</strong>
-              <span>{player.skillRating}/5</span>
-              <span>{stats.wins}–{stats.losses}</span>
-              <b>{stats.winPercentage.toFixed(0)}%</b>
-            </div>
-          );
-        })}
+        {mvpResult.leaderboard.map((entry) => (
+          <div className="summary-result-row" key={entry.playerId}>
+            <strong>{entry.name}</strong>
+            <span>{entry.matchesPlayed}</span>
+            <span>{entry.wins}–{entry.losses}</span>
+            <b>{entry.matchesPlayed > 0 ? `${entry.winPercentage.toFixed(0)}%` : "—"}</b>
+          </div>
+        ))}
       </section>
 
       <div className="summary-ledger-grid">
@@ -208,12 +255,13 @@ export default function SessionSummaryView({
             <span>Separate from court expenses</span>
           </div>
           {attendingPlayers.map((player) => {
-            const stats = calculatePlayerStatistics(player.id, orderedMatches, [], []);
-            const net = bettingBalances.get(player.id) ?? 0;
+            const wonPaise = bettingStats.wonByPlayer.get(player.id) ?? 0;
+            const lostPaise = bettingStats.lostByPlayer.get(player.id) ?? 0;
+            const net = bettingStats.netBalances.get(player.id) ?? 0;
             return (
               <div className="summary-balance-row" key={player.id}>
                 <span>{player.name}</span>
-                <small>Won {formatPaise(stats.bettingWonPaise)} · Lost {formatPaise(stats.bettingLostPaise)}</small>
+                <small>Won {formatPaise(wonPaise)} · Lost {formatPaise(lostPaise)}</small>
                 <strong className={net > 0 ? "receivable" : net < 0 ? "payable" : ""}>
                   {net > 0 ? "To receive " : net < 0 ? "To pay " : "Settled "}
                   {formatPaise(Math.abs(net))}
@@ -250,7 +298,16 @@ export default function SessionSummaryView({
         </section>
       </div>
 
-      {footer && <div className="workflow-actions">{footer}</div>}
+      {(footer || (canDeleteSummary && onDeleteSummary)) && (
+        <div className={`workflow-actions${footer && canDeleteSummary && onDeleteSummary ? " split-actions" : ""}`}>
+          {footer}
+          {canDeleteSummary && onDeleteSummary && (
+            <button className="button button-secondary delete-player-confirm" onClick={onDeleteSummary} type="button">
+              <Trash2 size={14} />Delete summary
+            </button>
+          )}
+        </div>
+      )}
     </section>
   );
 }

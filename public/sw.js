@@ -1,4 +1,4 @@
-const CACHE_NAME = "smashtrack-shell-v1";
+const CACHE_NAME = "smashtrack-shell-v2";
 const PRECACHE_URLS = [
   "/offline.html",
   "/icons/icon-192.png",
@@ -49,11 +49,24 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Immutable Next.js build assets and app icons: cache-first.
-  if (
-    url.pathname.startsWith("/_next/static/")
-    || url.pathname.startsWith("/icons/")
-  ) {
+  // Build assets: network-first with cache fallback so updates apply immediately.
+  if (url.pathname.startsWith("/_next/static/")) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(request)),
+    );
+    return;
+  }
+
+  // App icons: cache-first.
+  if (url.pathname.startsWith("/icons/")) {
     event.respondWith(
       caches.match(request).then((cached) => {
         if (cached) return cached;

@@ -10,6 +10,7 @@ const updateSessionBodySchema = z.object({
 
 const deleteSessionBodySchema = z.object({
   groupId: z.string().uuid(),
+  deleteSummary: z.boolean().optional(),
 });
 
 export async function PATCH(
@@ -143,9 +144,23 @@ export async function DELETE(
     return apiError("Group ID is required.");
   }
 
-  const { groupId } = parsed.data;
+  const { groupId, deleteSummary } = parsed.data;
   const auth = await requireManageGroupContext(groupId);
   if ("errorResponse" in auth) return auth.errorResponse;
+
+  if (deleteSummary) {
+    const { data, error } = await auth.supabase.rpc("delete_session_summary", {
+      p_group_id: groupId,
+      p_session_id: sessionId,
+    });
+    if (error) {
+      return apiError(error.message);
+    }
+    return NextResponse.json({
+      ok: true,
+      deletedSettlementIds: Array.isArray(data) ? data : [],
+    });
+  }
 
   const [{ data: sessionRow }, { count: matchCount }, { count: paymentCount }] = await Promise.all([
     auth.supabase

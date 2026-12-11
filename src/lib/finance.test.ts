@@ -93,3 +93,26 @@ test("generates unambiguous 8-character uppercase summary codes", () => {
   assert.equal(code.length, 8);
   assert.match(code, /^[A-Z0-9]{8}$/);
 });
+
+test("matches UUID sort order regardless of input order when splitting Rs 500 across 7 players", () => {
+  const uuidsAscending = [
+    "00000000-0000-4000-8000-000000000001",
+    "00000000-0000-4000-8000-000000000002",
+    "00000000-0000-4000-8000-000000000003",
+    "00000000-0000-4000-8000-000000000004",
+    "00000000-0000-4000-8000-000000000005",
+    "00000000-0000-4000-8000-000000000006",
+    "00000000-0000-4000-8000-000000000007",
+  ];
+  const reversed = [...uuidsAscending].reverse();
+
+  const sharesA = splitCourtCost(50_000, uuidsAscending);
+  const sharesB = splitCourtCost(50_000, reversed);
+
+  assert.deepEqual(sharesA, sharesB);
+  assert.equal(sharesA[uuidsAscending[6]], 7142);
+  for (const id of uuidsAscending.slice(0, 6)) {
+    assert.equal(sharesA[id], 7143);
+  }
+  assert.equal(Object.values(sharesA).reduce((sum, share) => sum + share, 0), 50_000);
+});

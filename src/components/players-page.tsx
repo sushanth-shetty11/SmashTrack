@@ -1,11 +1,10 @@
 "use client";
 
 import { ArrowRight, Pencil, Search, ShieldAlert, Trash2, UsersRound, X } from "lucide-react";
-import { useState } from "react";
-import { SkillRating } from "@/components/ui-primitives";
+import { useMemo, useState } from "react";
 import { formatPaise, type BadmintonSession } from "@/lib/finance";
 import type { MatchRecord } from "@/lib/matches";
-import { getPlayerInitials, skillDescriptions, skillNames, type Player } from "@/lib/players";
+import { getPlayerInitials, type Player } from "@/lib/players";
 import type { BettingPayment } from "@/lib/settlement";
 import { calculatePlayerStatistics } from "@/lib/statistics";
 
@@ -46,7 +45,11 @@ export default function PlayersPage({
   setSearch: (value: string) => void;
 }) {
   const [detailPlayerId, setDetailPlayerId] = useState<string | null>(null);
-  const detailPlayer = players.find((player) => player.id === detailPlayerId) ?? null;
+  const playerMap = useMemo(
+    () => new Map(players.map((player) => [player.id, player])),
+    [players],
+  );
+  const detailPlayer = detailPlayerId ? playerMap.get(detailPlayerId) ?? null : null;
   const detailStats = detailPlayer
     ? calculatePlayerStatistics(detailPlayer.id, matches, sessions, bettingPayments)
     : null;
@@ -91,7 +94,7 @@ export default function PlayersPage({
       </div>
 
       <div className="player-table">
-        <div className="player-table-head"><span>Player</span><span>Skill rating</span><span>Status</span><span /></div>
+        <div className="player-table-head"><span>Player</span><span>Status</span><span /></div>
         {filteredPlayers.length === 0 ? (
           <div className="empty-table">
             {search ? <Search size={22} /> : <UsersRound size={22} />}
@@ -113,10 +116,6 @@ export default function PlayersPage({
                 <span>Added {monthYearFormatter.format(new Date(player.createdAt))}</span>
               </span>
             </div>
-            <div className="player-rating-cell">
-              <SkillRating rating={player.skillRating} />
-              <span className="skill-label">{skillNames[player.skillRating]}</span>
-            </div>
             <div className="player-status-cell">
               <span className={`status-label${player.isActive ? "" : " inactive"}`}>{player.isActive ? "Active" : "Inactive"}</span>
             </div>
@@ -132,23 +131,14 @@ export default function PlayersPage({
         ))}
       </div>
 
-      <div className="skill-guide" aria-label="Skill rating guide">
-        {[1, 2, 3, 4, 5].map((rating) => (
-          <div className="skill-guide-item" key={rating}>
-            <strong>{rating} · {skillNames[rating]}</strong>
-            <span>{skillDescriptions[rating]}</span>
-          </div>
-        ))}
-      </div>
-
       {detailPlayer && detailStats && (
-        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDetailPlayerId(null); }}>
+        <div className="modal-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) setDetailPlayerId(null); }}>
           <section aria-labelledby="player-detail-title" aria-modal="true" className="modal player-detail-modal" role="dialog">
             <div className="modal-heading">
               <div>
                 <p className="eyebrow">PLAYER PROFILE</p>
                 <h2 id="player-detail-title">{detailPlayer.name}</h2>
-                <p>Manual skill rating {detailPlayer.skillRating} · {skillNames[detailPlayer.skillRating]}</p>
+                <p>{detailPlayer.isActive ? "Active roster player" : "Inactive player"}</p>
               </div>
               <button aria-label="Close player details" className="icon-button" onClick={() => setDetailPlayerId(null)} type="button"><X size={17} /></button>
             </div>
@@ -180,7 +170,7 @@ export default function PlayersPage({
                 const ownTeam = isTeamA ? match.teamAPlayerIds : match.teamBPlayerIds;
                 const partnerNames = ownTeam
                   .filter((id) => id !== detailPlayer.id)
-                  .map((id) => players.find((player) => player.id === id)?.name ?? "Removed player")
+                  .map((id) => playerMap.get(id)?.name ?? "Removed player")
                   .join(" + ");
                 return (
                   <div className="player-history-row" key={match.id}>

@@ -28,7 +28,7 @@ export default function ConfirmDialog({
   return (
     <div
       className="modal-backdrop"
-      onMouseDown={(event) => {
+      onPointerDown={(event) => {
         if (event.target === event.currentTarget && !busy) onCancel();
       }}
     >

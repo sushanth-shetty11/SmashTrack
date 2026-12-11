@@ -23,10 +23,9 @@ export async function POST(request: Request) {
       ...(parsed.data.id ? { id: parsed.data.id } : {}),
       group_id: parsed.data.groupId,
       name: parsed.data.name,
-      skill_rating: parsed.data.skillRating,
       is_active: true,
     })
-    .select("id, name, skill_rating, is_active, created_at")
+    .select("id, name, is_active, created_at")
     .single();
 
   if (error || !data) {

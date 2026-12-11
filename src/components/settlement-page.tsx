@@ -43,6 +43,10 @@ export default function SettlementPage({
   const [amount, setAmount] = useState("");
   const [error, setError] = useState("");
 
+  const playerMap = useMemo(
+    () => new Map(players.map((player) => [player.id, player.name])),
+    [players],
+  );
   const activeSessions = useMemo(() => sessions.filter((session) => session.status !== "cancelled"), [sessions]);
   const courtObligations = useMemo(() => getCourtObligations(activeSessions), [activeSessions]);
   const bettingBalances = useMemo(() => getBettingBalances(matches, bettingPayments), [matches, bettingPayments]);
@@ -50,10 +54,13 @@ export default function SettlementPage({
   const courtOutstanding = courtObligations.reduce((sum, item) => sum + item.amountPaise, 0);
   const bettingOutstanding = getBettingOutstandingPaise(bettingBalances);
   const courtTotal = activeSessions.reduce((sum, session) => sum + session.courtCostPaise, 0);
-  const bettingTransactions = matches.flatMap((match) => calculateBettingTransactions(match));
+  const bettingTransactionsCount = useMemo(
+    () => matches.reduce((sum, match) => sum + calculateBettingTransactions(match).length, 0),
+    [matches],
+  );
 
   function playerName(id: string) {
-    return players.find((player) => player.id === id)?.name ?? "Removed player";
+    return playerMap.get(id) ?? "Removed player";
   }
 
   function openPayment(kind: "court" | "betting", payment: SuggestedPayment, sessionId?: string) {
@@ -160,7 +167,7 @@ export default function SettlementPage({
           <div className="empty-state"><BadgeIndianRupee size={20} /><strong>No match payments yet</strong><p>Payments appear here after you record a match result.</p></div>
         ) : (
           <>
-            <div className="betting-summary-line"><span>{bettingTransactions.length} match payouts</span><span>{bettingPayments.length} confirmed</span></div>
+            <div className="betting-summary-line"><span>{bettingTransactionsCount} match payouts</span><span>{bettingPayments.length} confirmed</span></div>
             <div className="player-balance-list">
               {playerBalances.length === 0 ? (
                 <div className="settled-note"><Check size={14} />All match payments are settled.</div>
@@ -197,7 +204,7 @@ export default function SettlementPage({
       </section>
 
       {paymentTarget && (
-        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setPaymentTarget(null); }}>
+        <div className="modal-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) setPaymentTarget(null); }}>
           <section aria-labelledby="settlement-payment-title" aria-modal="true" className="modal" role="dialog">
             <div className="modal-heading">
               <div><h2 id="settlement-payment-title">Confirm payment</h2><p>{playerName(paymentTarget.from)} pays {playerName(paymentTarget.to)}. Partial payments are supported.</p></div>

@@ -8,14 +8,6 @@ export type GroupRole = "organizer" | "recorder" | "viewer";
 export type GroupSummary = {
   id: string;
   name: string;
-  inviteCode: string | null;
-  role: GroupRole;
-  createdAt: string;
-};
-
-export type GroupMember = {
-  userId: string;
-  email: string;
   role: GroupRole;
   createdAt: string;
 };
@@ -30,7 +22,6 @@ export type WorkspaceData = {
   sessions: BadmintonSession[];
   matches: MatchRecord[];
   bettingPayments: BettingPayment[];
-  members: GroupMember[];
 };
 
 export type SessionSummaryLookup = {
@@ -53,5 +44,4 @@ export const emptyWorkspaceData: WorkspaceData = {
   sessions: [],
   matches: [],
   bettingPayments: [],
-  members: [],
 };

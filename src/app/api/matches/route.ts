@@ -22,35 +22,6 @@ export async function POST(request: Request) {
   const auth = await requireManageGroupContext(groupId);
   if ("errorResponse" in auth) return auth.errorResponse;
 
-  const { data: sessionRow, error: sessionError } = await auth.supabase
-    .from("sessions")
-    .select("status, players_confirmed")
-    .eq("group_id", groupId)
-    .eq("id", match.sessionId)
-    .single();
-
-  if (sessionError || !sessionRow) {
-    return apiError(sessionError?.message ?? "Session not found.", 404);
-  }
-  if (!sessionRow.players_confirmed) {
-    return apiError("Confirm attending players before starting a match.");
-  }
-  if (sessionRow.status === "completed" || sessionRow.status === "cancelled") {
-    return apiError("Cannot start a match in a closed session.");
-  }
-
-  const wasScheduled = sessionRow.status === "scheduled";
-  if (wasScheduled) {
-    const { error: activateError } = await auth.supabase
-      .from("sessions")
-      .update({ status: "active", updated_at: new Date().toISOString() })
-      .eq("group_id", groupId)
-      .eq("id", match.sessionId);
-    if (activateError) {
-      return apiError(activateError.message);
-    }
-  }
-
   const { error: rpcError } = await auth.supabase.rpc("save_match_result", {
     p_group_id: groupId,
     p_match_id: match.id,
@@ -69,13 +40,6 @@ export async function POST(request: Request) {
   });
 
   if (rpcError) {
-    if (wasScheduled) {
-      await auth.supabase
-        .from("sessions")
-        .update({ status: "scheduled", updated_at: new Date().toISOString() })
-        .eq("group_id", groupId)
-        .eq("id", match.sessionId);
-    }
     return apiError(rpcError.message);
   }
 

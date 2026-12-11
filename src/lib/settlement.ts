@@ -169,3 +169,62 @@ export function getBettingOutstandingPaise(balances: Map<string, number>): numbe
     .filter((balance) => balance < 0)
     .reduce((sum, balance) => sum + Math.abs(balance), 0);
 }
+
+/**
+ * Determine which betting settlements remain valid after deleting a session and its matches.
+ * Removes settlements recorded between the session's betting participants since the session
+ * was created, plus any settlement involving those players that would over-settle remaining matches.
+ */
+export function filterSettlementsAfterSessionDeletion(
+  remainingMatches: readonly MatchRecord[],
+  settlements: readonly BettingPayment[],
+  deletedSession: Pick<BadmintonSession, "id" | "createdAt">,
+  deletedSessionMatches: readonly MatchRecord[],
+): { remainingPayments: BettingPayment[]; removedSettlementIds: string[] } {
+  const txPlayerIds = new Set<string>();
+  for (const match of deletedSessionMatches) {
+    if (match.status !== "completed") continue;
+    for (const tx of calculateBettingTransactions(match)) {
+      txPlayerIds.add(tx.fromPlayerId);
+      txPlayerIds.add(tx.toPlayerId);
+    }
+    for (const playerId of [...match.teamAPlayerIds, ...match.teamBPlayerIds]) {
+      txPlayerIds.add(playerId);
+    }
+  }
+
+  if (txPlayerIds.size === 0) {
+    return { remainingPayments: [...settlements], removedSettlementIds: [] };
+  }
+
+  const remainingBalances = getBettingBalances([...remainingMatches], []);
+  const sessionCreatedMs = Date.parse(deletedSession.createdAt);
+  const orderedSettlements = [...settlements].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+
+  const remainingPayments: BettingPayment[] = [];
+  const removedSettlementIds: string[] = [];
+
+  for (const payment of orderedSettlements) {
+    const fromBalance = remainingBalances.get(payment.fromPlayerId) ?? 0;
+    const toBalance = remainingBalances.get(payment.toPlayerId) ?? 0;
+    const paymentMs = Date.parse(payment.createdAt);
+    const createdAtOrAfterSession = Number.isFinite(sessionCreatedMs) && Number.isFinite(paymentMs)
+      ? paymentMs >= sessionCreatedMs
+      : payment.createdAt >= deletedSession.createdAt;
+    const bothInSession = txPlayerIds.has(payment.fromPlayerId) && txPlayerIds.has(payment.toPlayerId);
+    const eitherInSession = txPlayerIds.has(payment.fromPlayerId) || txPlayerIds.has(payment.toPlayerId);
+    const overSettles = fromBalance >= 0
+      || toBalance <= 0
+      || payment.amountPaise > Math.min(-fromBalance, toBalance);
+
+    if ((createdAtOrAfterSession && bothInSession) || (eitherInSession && overSettles)) {
+      removedSettlementIds.push(payment.id);
+    } else {
+      remainingPayments.push(payment);
+      remainingBalances.set(payment.fromPlayerId, fromBalance + payment.amountPaise);
+      remainingBalances.set(payment.toPlayerId, toBalance - payment.amountPaise);
+    }
+  }
+
+  return { remainingPayments, removedSettlementIds };
+}

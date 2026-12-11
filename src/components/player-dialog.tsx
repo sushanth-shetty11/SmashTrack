@@ -2,36 +2,33 @@
 
 import { Check, Trash2, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { playerFormSchema, skillNames, type Player } from "@/lib/players";
+import { playerFormSchema, type Player } from "@/lib/players";
 
 export function PlayerFormDialog({
   editingPlayerId,
   initialName,
-  initialSkillRating,
   initialIsActive,
   onClose,
   onSave,
 }: {
   editingPlayerId: string | null;
   initialName: string;
-  initialSkillRating: number;
   initialIsActive: boolean;
   onClose: () => void;
-  onSave: (draft: { name: string; skillRating: number; isActive: boolean }) => boolean;
+  onSave: (draft: { name: string; isActive: boolean }) => boolean;
 }) {
   const [playerName, setPlayerName] = useState(initialName);
-  const [skillRating, setSkillRating] = useState(initialSkillRating);
   const [isActive, setIsActive] = useState(initialIsActive);
   const [formError, setFormError] = useState("");
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const result = playerFormSchema.safeParse({ name: playerName, skillRating });
+    const result = playerFormSchema.safeParse({ name: playerName });
     if (!result.success) {
-      setFormError(result.error.issues[0]?.message ?? "Check the player details.");
+      setFormError(result.error.issues[0]?.message ?? "Check the player name.");
       return;
     }
-    const saved = onSave({ name: result.data.name, skillRating: result.data.skillRating, isActive });
+    const saved = onSave({ name: result.data.name, isActive });
     if (!saved) {
       setFormError("Could not save the player. Check browser storage and try again.");
     }
@@ -40,7 +37,7 @@ export function PlayerFormDialog({
   return (
     <div
       className="modal-backdrop"
-      onMouseDown={(event) => {
+      onPointerDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
@@ -48,7 +45,7 @@ export function PlayerFormDialog({
         <div className="modal-heading">
           <div>
             <h2 id="player-dialog-title">{editingPlayerId ? "Edit player" : "Add a player"}</h2>
-            <p>Add someone to your roster and choose a skill level to help balance teams.</p>
+            <p>Add someone to your badminton roster for session attendance and teams.</p>
           </div>
           <button aria-label="Close dialog" className="icon-button" onClick={onClose} type="button">
             <X size={17} />
@@ -67,15 +64,6 @@ export function PlayerFormDialog({
               value={playerName}
             />
           </div>
-          <div className="field">
-            <label htmlFor="player-rating">Skill level</label>
-            <select id="player-rating" onChange={(event) => setSkillRating(Number(event.target.value))} value={skillRating}>
-              {[1, 2, 3, 4, 5].map((rating) => (
-                <option key={rating} value={rating}>{rating} · {skillNames[rating]}</option>
-              ))}
-            </select>
-            <span className="field-hint">Choose a level that best describes their current play.</span>
-          </div>
           {editingPlayerId && (
             <div className="field">
               <label className="checkbox-inline" htmlFor="player-active">
@@ -85,7 +73,7 @@ export function PlayerFormDialog({
                   onChange={(event) => setIsActive(event.target.checked)}
                   type="checkbox"
                 />
-                <span>Active in group roster</span>
+                <span>Active in roster</span>
               </label>
             </div>
           )}
@@ -118,7 +106,7 @@ export function DeletePlayerDialog({
   return (
     <div
       className="modal-backdrop"
-      onMouseDown={(event) => {
+      onPointerDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >

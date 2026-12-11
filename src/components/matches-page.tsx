@@ -5,8 +5,15 @@ import { useMemo, useState } from "react";
 import ConfirmDialog from "@/components/confirm-dialog";
 import type { ToastTone } from "@/hooks/use-toast";
 import { formatPaise, type BadmintonSession } from "@/lib/finance";
-import { calculateBettingTransactions, type MatchRecord } from "@/lib/matches";
+import { calculateBettingTransactions, formatPairNames, type MatchRecord } from "@/lib/matches";
 import type { Player } from "@/lib/players";
+
+const matchTimestampFormatter = new Intl.DateTimeFormat("en", {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
 
 export default function MatchesPage({
   canManage,
@@ -31,7 +38,7 @@ export default function MatchesPage({
 }) {
   const [filterSessionId, setFilterSessionId] = useState("all");
   const [filterPlayerId, setFilterPlayerId] = useState("all");
-  const [filterWinner, setFilterWinner] = useState("all");
+  const [filterStatus, setFilterStatus] = useState("all");
   const [filterDate, setFilterDate] = useState("");
   const [error, setError] = useState("");
   const [confirmAction, setConfirmAction] = useState<
@@ -40,36 +47,41 @@ export default function MatchesPage({
     | null
   >(null);
 
-  const sessionDateById = useMemo(
-    () => new Map(sessions.map((session) => [session.id, session.sessionDate])),
+  const sessionById = useMemo(
+    () => new Map(sessions.map((session) => [session.id, session])),
     [sessions],
   );
+  const playerMap = useMemo(
+    () => new Map(players.map((player) => [player.id, player.name])),
+    [players],
+  );
+
+  function playerName(id: string) {
+    return playerMap.get(id) ?? "Removed player";
+  }
+
+  function sessionName(id: string) {
+    return sessionById.get(id)?.name ?? "Session removed";
+  }
+
+  function teamNames(ids: [string, string]) {
+    return formatPairNames(ids, playerName);
+  }
 
   const filteredMatches = useMemo(() => [...matches]
     .filter((match) => filterSessionId === "all" || match.sessionId === filterSessionId)
-    .filter((match) => filterWinner === "all"
-      || (filterWinner === "abandoned" && match.status === "abandoned")
-      || (filterWinner === "in_progress" && match.status === "in_progress")
-      || match.winningTeam === filterWinner)
+    .filter((match) => filterStatus === "all" || match.status === filterStatus)
     .filter((match) => {
       if (!filterDate) return true;
-      const matchDate = sessionDateById.get(match.sessionId) ?? new Date(match.createdAt).toLocaleDateString("en-CA");
+      const matchDate = sessionById.get(match.sessionId)?.sessionDate ?? new Date(match.createdAt).toLocaleDateString("en-CA");
       return matchDate === filterDate;
     })
     .filter((match) => filterPlayerId === "all" || [...match.teamAPlayerIds, ...match.teamBPlayerIds].includes(filterPlayerId))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-  [filterDate, filterPlayerId, filterSessionId, filterWinner, matches, sessionDateById]);
+  [filterDate, filterPlayerId, filterSessionId, filterStatus, matches, sessionById]);
 
-  function playerName(id: string) {
-    return players.find((player) => player.id === id)?.name ?? "Removed player";
-  }
-
-  function sessionName(id: string) {
-    return sessions.find((session) => session.id === id)?.name ?? "Session removed";
-  }
-
-  function teamNames(ids: [string, string]) {
-    return ids.map(playerName).join(" + ");
+  function winningTeamLabel(match: MatchRecord, side: "A" | "B") {
+    return teamNames(side === "A" ? match.teamAPlayerIds : match.teamBPlayerIds);
   }
 
   function requestCorrectWinner(match: MatchRecord, winningTeam: "A" | "B") {
@@ -98,7 +110,7 @@ export default function MatchesPage({
         setError("The corrected result could not be saved.");
       } else {
         setError("");
-        onNotify(`Match #${action.match.matchNumber} updated: Team ${action.winningTeam} won.`);
+        onNotify(`Match #${action.match.matchNumber} updated: ${winningTeamLabel(action.match, action.winningTeam)} won.`);
       }
       return;
     }
@@ -149,7 +161,15 @@ export default function MatchesPage({
         <div className="history-filter-row">
           <label><span>Session</span><select onChange={(event) => setFilterSessionId(event.target.value)} value={filterSessionId}><option value="all">All sessions</option>{sessions.map((session) => <option key={session.id} value={session.id}>{session.name}</option>)}</select></label>
           <label><span>Player</span><select onChange={(event) => setFilterPlayerId(event.target.value)} value={filterPlayerId}><option value="all">All players</option>{players.map((player) => <option key={player.id} value={player.id}>{player.name}</option>)}</select></label>
-          <label><span>Result</span><select onChange={(event) => setFilterWinner(event.target.value)} value={filterWinner}><option value="all">Any result</option><option value="A">Team A</option><option value="B">Team B</option><option value="abandoned">Abandoned</option><option value="in_progress">In progress</option></select></label>
+          <label>
+            <span>Status</span>
+            <select onChange={(event) => setFilterStatus(event.target.value)} value={filterStatus}>
+              <option value="all">Any status</option>
+              <option value="completed">Completed</option>
+              <option value="abandoned">Abandoned</option>
+              <option value="in_progress">In progress</option>
+            </select>
+          </label>
           <label><span>Date</span><input onChange={(event) => setFilterDate(event.target.value)} type="date" value={filterDate} /></label>
         </div>
 
@@ -164,18 +184,29 @@ export default function MatchesPage({
           <div className="match-history-list">
             {filteredMatches.map((match) => {
               const transactions = calculateBettingTransactions(match);
-              const resultLabel = match.status === "in_progress" ? "Live" : match.status === "abandoned" ? "Cancelled" : `Team ${match.winningTeam} won`;
+              const teamAName = teamNames(match.teamAPlayerIds);
+              const teamBName = teamNames(match.teamBPlayerIds);
+              const resultLabel = match.status === "in_progress"
+                ? "Live"
+                : match.status === "abandoned"
+                  ? "Cancelled"
+                  : `${match.winningTeam === "A" ? teamAName : teamBName} won`;
+              const oppositeSide: "A" | "B" = match.winningTeam === "A" ? "B" : "A";
               return (
                 <details className="match-history-item" key={match.id}>
                   <summary>
                     <span className="history-match-number">#{match.matchNumber}</span>
-                    <span className="history-match-teams"><strong>{teamNames(match.teamAPlayerIds)}</strong><span>vs</span><strong>{teamNames(match.teamBPlayerIds)}</strong></span>
+                    <span className="history-match-teams">
+                      <strong>{match.teamAPlayerIds.map(playerName).join(" & ")}</strong>
+                      <span>vs</span>
+                      <strong>{match.teamBPlayerIds.map(playerName).join(" & ")}</strong>
+                    </span>
                     <span className={`history-winner${match.status === "abandoned" ? " abandoned" : match.status === "in_progress" ? " in-progress" : ` winner-${match.winningTeam?.toLowerCase()}`}`}>{resultLabel}</span>
                     <span className="history-session-name">{sessionName(match.sessionId)}</span>
                   </summary>
                   <div className="history-expanded">
                     <div className="history-meta">
-                      <span>{new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(match.createdAt))} · {sessionName(match.sessionId)}</span>
+                      <span>{matchTimestampFormatter.format(new Date(match.createdAt))} · {sessionName(match.sessionId)}</span>
                       <span>{transactions.length} payouts</span>
                     </div>
                     <div className="history-pairs">
@@ -202,12 +233,14 @@ export default function MatchesPage({
                       <span>Transactions are derived from these saved pairs.</span>
                       {canManage && match.status === "abandoned" && (
                         <>
-                          <button className="text-action" onClick={() => requestCorrectWinner(match, "A")} type="button">Team A won</button>
-                          <button className="text-action" onClick={() => requestCorrectWinner(match, "B")} type="button">Team B won</button>
+                          <button className="text-action" onClick={() => requestCorrectWinner(match, "A")} type="button">{teamAName} won</button>
+                          <button className="text-action" onClick={() => requestCorrectWinner(match, "B")} type="button">{teamBName} won</button>
                         </>
                       )}
                       {canManage && match.status === "completed" && (
-                        <button className="text-action" onClick={() => requestCorrectWinner(match, match.winningTeam === "A" ? "B" : "A")} type="button">Correct winner</button>
+                        <button className="text-action" onClick={() => requestCorrectWinner(match, oppositeSide)} type="button">
+                          Switch to {winningTeamLabel(match, oppositeSide)}
+                        </button>
                       )}
                       {canManage && match.status !== "in_progress" && (
                         <button className="text-action danger-action" onClick={() => requestDeleteMatch(match)} type="button"><X size={12} />Delete</button>
@@ -222,11 +255,13 @@ export default function MatchesPage({
       </section>
 
       <ConfirmDialog
-        confirmLabel={confirmAction?.kind === "delete" ? "Delete match" : `Save Team ${confirmAction?.winningTeam ?? "A"}`}
+        confirmLabel={confirmAction?.kind === "delete"
+          ? "Delete match"
+          : `Save ${confirmAction ? winningTeamLabel(confirmAction.match, confirmAction.winningTeam) : ""}`}
         description={
           confirmAction?.kind === "delete"
-            ? `Delete match #${confirmAction.match.matchNumber}? Its match payments will be removed.`
-            : `Save Team ${confirmAction?.winningTeam ?? "A"} as the winner of match #${confirmAction?.match.matchNumber ?? ""}? Match payments will be recalculated from the saved pairs.`
+            ? `Delete match #${confirmAction.match.matchNumber}? Player counts, MVP stats, and match payments will recalculate automatically.`
+            : `Save ${confirmAction ? winningTeamLabel(confirmAction.match, confirmAction.winningTeam) : ""} as the winner of match #${confirmAction?.match.matchNumber ?? ""}? Standings and payments will recalculate.`
         }
         onCancel={() => setConfirmAction(null)}
         onConfirm={handleConfirm}

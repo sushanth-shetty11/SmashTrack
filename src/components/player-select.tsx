@@ -37,6 +37,7 @@ export default function PlayerSelect({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const openedViaKeyboardRef = useRef(false);
   const selectedIndex = options.findIndex((option) => option.value === value);
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(Math.max(0, selectedIndex));
@@ -59,21 +60,30 @@ export default function PlayerSelect({
     }
 
     window.addEventListener("pointerdown", closeOnPointerDown);
-    window.addEventListener("scroll", closeOnScroll, true);
     window.addEventListener("resize", closeOnResize);
+    // Attach scroll closing after the current tap/focus frame so touch-focus nudges do not snap the menu shut.
+    let scrollAttached = false;
+    const rafId = window.requestAnimationFrame(() => {
+      scrollAttached = true;
+      window.addEventListener("scroll", closeOnScroll, true);
+    });
     return () => {
+      window.cancelAnimationFrame(rafId);
       window.removeEventListener("pointerdown", closeOnPointerDown);
-      window.removeEventListener("scroll", closeOnScroll, true);
+      if (scrollAttached) window.removeEventListener("scroll", closeOnScroll, true);
       window.removeEventListener("resize", closeOnResize);
     };
   }, [isOpen]);
 
   useEffect(() => {
-    if (isOpen) optionRefs.current[activeIndex]?.focus();
+    if (isOpen && openedViaKeyboardRef.current) {
+      optionRefs.current[activeIndex]?.focus({ preventScroll: true });
+    }
   }, [activeIndex, isOpen]);
 
-  function openMenu() {
+  function openMenu(viaKeyboard = false) {
     if (options.length === 0 || !triggerRef.current) return;
+    openedViaKeyboardRef.current = viaKeyboard;
     const bounds = triggerRef.current.getBoundingClientRect();
     const width = Math.min(
       window.innerWidth - 16,
@@ -102,14 +112,16 @@ export default function PlayerSelect({
     setIsOpen(true);
   }
 
-  function closeMenu() {
+  function closeMenu(restoreFocus = false) {
     setIsOpen(false);
-    triggerRef.current?.focus();
+    if (restoreFocus) {
+      triggerRef.current?.focus({ preventScroll: true });
+    }
   }
 
   function chooseOption(option: PlayerSelectOption) {
     onChange(option.value);
-    closeMenu();
+    closeMenu(openedViaKeyboardRef.current);
   }
 
   function moveFocus(index: number) {
@@ -136,7 +148,7 @@ export default function PlayerSelect({
       chooseOption(options[index]);
     } else if (event.key === "Escape") {
       event.preventDefault();
-      closeMenu();
+      closeMenu(true);
     }
   }
 
@@ -157,11 +169,11 @@ export default function PlayerSelect({
         aria-label={ariaLabel}
         className="player-picker-trigger"
         id={id}
-        onClick={() => isOpen ? closeMenu() : openMenu()}
+        onClick={() => isOpen ? closeMenu() : openMenu(false)}
         onKeyDown={(event) => {
           if (!isOpen && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
             event.preventDefault();
-            openMenu();
+            openMenu(true);
           }
         }}
         ref={triggerRef}

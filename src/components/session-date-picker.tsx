@@ -11,6 +11,14 @@ type PopoverPosition = {
 };
 
 const weekdays = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+const triggerDateFormatter = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric" });
+const monthTitleFormatter = new Intl.DateTimeFormat("en", { month: "long", year: "numeric" });
+const fullDayLabelFormatter = new Intl.DateTimeFormat("en", {
+  weekday: "long",
+  month: "long",
+  day: "numeric",
+  year: "numeric",
+});
 
 function parseDate(value: string) {
   const [year, month, day] = value.split("-").map(Number);
@@ -58,11 +66,16 @@ export default function SessionDatePicker({
     }
 
     window.addEventListener("pointerdown", closeOnPointerDown);
-    window.addEventListener("scroll", closeOnScroll, true);
     window.addEventListener("resize", closeOnResize);
+    let scrollAttached = false;
+    const rafId = window.requestAnimationFrame(() => {
+      scrollAttached = true;
+      window.addEventListener("scroll", closeOnScroll, true);
+    });
     return () => {
+      window.cancelAnimationFrame(rafId);
       window.removeEventListener("pointerdown", closeOnPointerDown);
-      window.removeEventListener("scroll", closeOnScroll, true);
+      if (scrollAttached) window.removeEventListener("scroll", closeOnScroll, true);
       window.removeEventListener("resize", closeOnResize);
     };
   }, [isOpen]);
@@ -103,9 +116,11 @@ export default function SessionDatePicker({
     setIsOpen(true);
   }
 
-  function closePopover() {
+  function closePopover(restoreFocus = false) {
     setIsOpen(false);
-    triggerRef.current?.focus();
+    if (restoreFocus) {
+      triggerRef.current?.focus({ preventScroll: true });
+    }
   }
 
   function selectDate(date: Date) {
@@ -122,7 +137,7 @@ export default function SessionDatePicker({
         }
       }}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && isOpen) closePopover();
+        if (event.key === "Escape" && isOpen) closePopover(true);
       }}
       ref={rootRef}
     >
@@ -138,7 +153,7 @@ export default function SessionDatePicker({
         type="button"
       >
         <CalendarDays aria-hidden="true" size={16} />
-        <span>{new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric" }).format(selectedDate)}</span>
+        <span>{triggerDateFormatter.format(selectedDate)}</span>
         <ChevronDown aria-hidden="true" size={14} />
       </button>
       {isOpen && popoverPosition && (
@@ -164,7 +179,7 @@ export default function SessionDatePicker({
             >
               <ChevronLeft aria-hidden="true" size={17} />
             </button>
-            <h3>{new Intl.DateTimeFormat("en", { month: "long", year: "numeric" }).format(visibleMonth)}</h3>
+            <h3>{monthTitleFormatter.format(visibleMonth)}</h3>
             <button
               aria-label="Next month"
               className="session-date-nav"
@@ -186,7 +201,7 @@ export default function SessionDatePicker({
               return (
                 <button
                   aria-current={isToday ? "date" : undefined}
-                  aria-label={new Intl.DateTimeFormat("en", { weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(date)}
+                  aria-label={fullDayLabelFormatter.format(date)}
                   aria-pressed={isSelected}
                   className={`session-date-day${isInVisibleMonth ? "" : " outside-month"}${isSelected ? " selected" : ""}`}
                   key={dateValue}
@@ -200,7 +215,7 @@ export default function SessionDatePicker({
           </div>
           <div className="session-date-footer">
             <button className="session-date-today" onClick={() => selectDate(today)} type="button">Today</button>
-            <button className="session-date-done" onClick={closePopover} type="button">Done</button>
+            <button className="session-date-done" onClick={() => closePopover(true)} type="button">Done</button>
           </div>
         </div>
       )}

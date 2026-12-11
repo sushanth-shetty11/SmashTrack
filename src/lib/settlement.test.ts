@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getBalances, getCourtObligations, minimizeTransfers } from "./settlement";
+import { filterSettlementsAfterSessionDeletion, getBalances, getCourtObligations, minimizeTransfers } from "./settlement";
 
 test("combines the five sample match transactions into two transfers", () => {
   const balances = getBalances([
@@ -68,6 +68,70 @@ test("bounded minimizeTransfers clears balances for large player sets", () => {
     ["p7", 4_000], ["p8", 8_000], ["p9", 5_500], ["p10", 3_500], ["p11", 4_000], ["p12", 3_000],
   ]);
   const transfers = minimizeTransfers(input);
-  assert.ok(transfers.length > 0 && transfers.length <= 11);
+  assert.equal(transfers.length > 0 && transfers.length <= 11, true);
   assert.deepEqual(getBalances(transfers), input);
+});
+
+test("filterSettlementsAfterSessionDeletion removes involved settlements and preserves prior unrelated ones", () => {
+  const olderSessionMatch = {
+    id: "00000000-0000-4000-8000-000000000101",
+    sessionId: "00000000-0000-4000-8000-000000000201",
+    matchNumber: 1,
+    teamAPlayerIds: ["p1", "p2"] as [string, string],
+    teamBPlayerIds: ["p3", "p4"] as [string, string],
+    bettingPairs: [
+      { id: "10000000-0000-4000-8000-000000000101", playerAId: "p1", playerBId: "p3", amountPaise: 5_000 },
+      { id: "20000000-0000-4000-8000-000000000101", playerAId: "p2", playerBId: "p4", amountPaise: 5_000 },
+    ] as [
+      { id: string; playerAId: string; playerBId: string; amountPaise: number },
+      { id: string; playerAId: string; playerBId: string; amountPaise: number },
+    ],
+    winningTeam: "A" as const,
+    status: "completed" as const,
+    createdAt: "2026-12-08T10:00:00.000Z",
+    updatedAt: "2026-12-08T10:00:00.000Z",
+  };
+  const deletedSessionMatch = {
+    id: "00000000-0000-4000-8000-000000000102",
+    sessionId: "00000000-0000-4000-8000-000000000202",
+    matchNumber: 1,
+    teamAPlayerIds: ["p1", "p2"] as [string, string],
+    teamBPlayerIds: ["p5", "p6"] as [string, string],
+    bettingPairs: [
+      { id: "10000000-0000-4000-8000-000000000102", playerAId: "p1", playerBId: "p5", amountPaise: 5_000 },
+      { id: "20000000-0000-4000-8000-000000000102", playerAId: "p2", playerBId: "p6", amountPaise: 5_000 },
+    ] as [
+      { id: string; playerAId: string; playerBId: string; amountPaise: number },
+      { id: string; playerAId: string; playerBId: string; amountPaise: number },
+    ],
+    winningTeam: "B" as const,
+    status: "completed" as const,
+    createdAt: "2026-12-10T10:00:00.000Z",
+    updatedAt: "2026-12-10T10:00:00.000Z",
+  };
+
+  const olderSettlement = {
+    id: "00000000-0000-4000-8000-000000000301",
+    fromPlayerId: "p3",
+    toPlayerId: "p1",
+    amountPaise: 5_000,
+    createdAt: "2026-12-08T12:00:00.000Z",
+  };
+  const deletedSessionSettlement = {
+    id: "00000000-0000-4000-8000-000000000302",
+    fromPlayerId: "p1",
+    toPlayerId: "p5",
+    amountPaise: 5_000,
+    createdAt: "2026-12-10T12:00:00.000Z",
+  };
+
+  const result = filterSettlementsAfterSessionDeletion(
+    [olderSessionMatch],
+    [olderSettlement, deletedSessionSettlement],
+    { id: "00000000-0000-4000-8000-000000000202", createdAt: "2026-12-10T09:00:00.000Z" },
+    [deletedSessionMatch],
+  );
+
+  assert.deepEqual(result.removedSettlementIds, [deletedSessionSettlement.id]);
+  assert.deepEqual(result.remainingPayments, [olderSettlement]);
 });

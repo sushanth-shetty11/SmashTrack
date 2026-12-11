@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowRight, CalendarDays, Check, CirclePlus, Copy, Pencil, ShieldAlert, Trash2, X } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import ConfirmDialog from "@/components/confirm-dialog";
 import SessionWorkflow from "@/components/session-workflow";
 import type { ToastTone } from "@/hooks/use-toast";
@@ -26,6 +26,7 @@ export default function SessionsPage({
   mode,
   onAddPlayer,
   onDeleteSession,
+  onDeleteSummary,
   onCreateSession,
   onEditSession,
   onEditPlayer,
@@ -48,6 +49,7 @@ export default function SessionsPage({
   mode: "local" | "supabase";
   onAddPlayer: () => void;
   onDeleteSession: (sessionId: string) => boolean | Promise<boolean>;
+  onDeleteSummary: (sessionId: string) => boolean | Promise<boolean>;
   onCreateSession: () => void;
   onEditSession: (session: BadmintonSession) => void;
   onEditPlayer: (player: Player) => void;
@@ -69,7 +71,7 @@ export default function SessionsPage({
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentError, setPaymentError] = useState("");
   const [confirmState, setConfirmState] = useState<{
-    kind: "cancel" | "delete";
+    kind: "cancel" | "delete" | "delete_summary";
     session: BadmintonSession;
   } | null>(null);
 
@@ -80,10 +82,14 @@ export default function SessionsPage({
   function requestDeleteSession(session: BadmintonSession) {
     const relatedMatchCount = matches.filter((match) => match.sessionId === session.id).length;
     if (!canDeleteSession(session, relatedMatchCount)) {
-      setError("Sessions with matches or recorded payments are kept as financial history.");
+      setError("Sessions with matches or recorded payments can be removed from their completed summary.");
       return;
     }
     setConfirmState({ kind: "delete", session });
+  }
+
+  function requestDeleteSummary(session: BadmintonSession) {
+    setConfirmState({ kind: "delete_summary", session });
   }
 
   async function handleConfirmAction() {
@@ -96,6 +102,16 @@ export default function SessionsPage({
       } else {
         setError("");
         onNotify(`Cancelled “${session.name}”.`, "info");
+      }
+      return;
+    }
+
+    if (kind === "delete_summary") {
+      if (!(await onDeleteSummary(session.id))) {
+        setError("The session summary could not be deleted.");
+      } else {
+        setError("");
+        onNotify(`Deleted “${session.name}” summary and involved settlements.`, "info");
       }
       return;
     }
@@ -139,8 +155,23 @@ export default function SessionsPage({
     }
   }
 
-  const orderedSessions = [...sessions].sort((a, b) =>
-    `${b.sessionDate}T${b.startTime}`.localeCompare(`${a.sessionDate}T${a.startTime}`));
+  const playerMap = useMemo(
+    () => new Map(players.map((player) => [player.id, player])),
+    [players],
+  );
+  const matchCountBySessionId = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const match of matches) {
+      counts.set(match.sessionId, (counts.get(match.sessionId) ?? 0) + 1);
+    }
+    return counts;
+  }, [matches]);
+
+  const orderedSessions = useMemo(
+    () => [...sessions].sort((a, b) =>
+      `${b.sessionDate}T${b.startTime}`.localeCompare(`${a.sessionDate}T${a.startTime}`)),
+    [sessions],
+  );
   const selectedSession = sessions.find((session) => session.id === selectedSessionId);
 
   if (selectedSession) {
@@ -151,6 +182,7 @@ export default function SessionsPage({
         matches={matches.filter((match) => match.sessionId === selectedSession.id)}
         onAddPlayer={onAddPlayer}
         onBack={() => onSelectSession(null)}
+        onDeleteSummary={onDeleteSummary}
         onEditPlayer={onEditPlayer}
         onEndSession={onEndSession}
         onNotify={onNotify}
@@ -197,7 +229,7 @@ export default function SessionsPage({
       <div className="sessions-list">
         {orderedSessions.map((session) => {
           const shares = splitCourtCost(session.courtCostPaise, session.playerIds);
-          const booker = players.find((player) => player.id === session.bookedByPlayerId);
+          const booker = playerMap.get(session.bookedByPlayerId);
           const amountReceived = session.courtPayments.reduce((sum, payment) => sum + payment.amountPaise, 0);
           const amountToReceive = session.playerIds
             .filter((id) => id !== session.bookedByPlayerId)
@@ -240,7 +272,7 @@ export default function SessionsPage({
                 {session.status !== "cancelled" && (
                   <div className="court-rows">
                     {session.playerIds.map((playerId) => {
-                      const player = players.find((item) => item.id === playerId);
+                      const player = playerMap.get(playerId);
                       const sharePaise = shares[playerId] ?? 0;
                       const paidPaise = getCourtPaidByPlayer(session, playerId);
                       const isBooker = playerId === session.bookedByPlayerId;
@@ -282,7 +314,11 @@ export default function SessionsPage({
                 </div>
                 <div>
                   {canManage && session.status === "scheduled" && <button className="text-action" onClick={() => requestCancelSession(session)} type="button">Cancel session</button>}
-                  {canManage && canDeleteSession(session, matches.filter((match) => match.sessionId === session.id).length) && <button aria-label={`Delete ${session.name}`} className="icon-button delete-session-button" onClick={() => requestDeleteSession(session)} title="Delete session" type="button"><Trash2 size={15} /></button>}
+                  {canManage && canDeleteSession(session, matchCountBySessionId.get(session.id) ?? 0) ? (
+                    <button aria-label={`Delete ${session.name}`} className="icon-button delete-session-button" onClick={() => requestDeleteSession(session)} title="Delete session" type="button"><Trash2 size={15} /></button>
+                  ) : canManage ? (
+                    <button aria-label={`Delete summary for ${session.name}`} className="icon-button delete-session-button" onClick={() => requestDeleteSummary(session)} title="Delete session & settlements" type="button"><Trash2 size={15} /></button>
+                  ) : null}
                   {session.status !== "cancelled" && (canManage || session.status === "completed" || session.status === "active") && (
                     <button className="button button-primary" onClick={() => onSelectSession(session.id)} type="button">
                       {session.status === "completed" ? "View summary" : session.status === "active" ? "Open live session" : "Continue setup"}
@@ -297,7 +333,7 @@ export default function SessionsPage({
       </div>
 
       {paymentTarget && (
-        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setPaymentTarget(null); }}>
+        <div className="modal-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) setPaymentTarget(null); }}>
           <section aria-labelledby="payment-dialog-title" aria-modal="true" className="modal" role="dialog">
             <div className="modal-heading">
               <div><h2 id="payment-dialog-title">Record court payment</h2><p>Enter the amount actually received. This will be added to the payment history.</p></div>
@@ -321,17 +357,31 @@ export default function SessionsPage({
 
       <ConfirmDialog
         cancelLabel={confirmState?.kind === "cancel" ? "Keep session" : "Cancel"}
-        confirmLabel={confirmState?.kind === "cancel" ? "Cancel session" : "Delete session"}
+        confirmLabel={
+          confirmState?.kind === "cancel"
+            ? "Cancel session"
+            : confirmState?.kind === "delete_summary"
+              ? "Delete summary"
+              : "Delete session"
+        }
         description={
           confirmState?.kind === "cancel"
-            ? `Cancel “${confirmState.session.name}”? Its expense records will remain available.`
-            : `Permanently delete “${confirmState?.session.name ?? ""}”? This cannot be undone.`
+            ? `Cancel “${confirmState.session.name}”?`
+            : confirmState?.kind === "delete_summary"
+              ? `Delete “${confirmState.session.name}” along with its matches, court reimbursements, and all betting settlements it was involved in? This cannot be undone.`
+              : `Permanently delete “${confirmState?.session.name ?? ""}”? This cannot be undone.`
         }
         onCancel={() => setConfirmState(null)}
         onConfirm={handleConfirmAction}
         open={confirmState !== null}
-        title={confirmState?.kind === "cancel" ? "Cancel this session?" : "Delete this session?"}
-        tone={confirmState?.kind === "delete" ? "danger" : "primary"}
+        title={
+          confirmState?.kind === "cancel"
+            ? "Cancel this session?"
+            : confirmState?.kind === "delete_summary"
+              ? "Delete session summary?"
+              : "Delete this session?"
+        }
+        tone={confirmState?.kind === "cancel" ? "primary" : "danger"}
       />
     </>
   );

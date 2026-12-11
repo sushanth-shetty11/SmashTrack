@@ -1,10 +1,10 @@
 # SmashTrack
 
-Mobile-first badminton group tracker built with Next.js, TypeScript, Tailwind CSS, Zod, and Supabase (Auth + PostgreSQL).
+Mobile-first badminton session & ledger tracker built with Next.js, TypeScript, Tailwind CSS, Zod, and Supabase (Auth + PostgreSQL).
 
 ## Session Flow
 
-Create a booking, select and confirm attendees, generate or manually choose teams, confirm player pairings and the match amount, start the match, then record a winner or cancel it. Completed results show each person-to-person payment and offer a next match without recreating the session. Ending the session opens its match, player, match-payment, court-share, and settlement summary. Matches are always attached to their session.
+Create a booking, select and confirm attendees, review fair team suggestions based on match participation (or edit/shuffle teams manually), confirm player pairings and match bet amounts, record winners using real player team names, view live player participation counts, and end the session to view Session MVP standings, individual betting balances, and separate court reimbursements. Every session includes an 8-character read-only summary code shareable from the sign-in screen.
 
 ## Run Locally
 
@@ -15,54 +15,38 @@ npm run dev
 
 Open http://localhost:3000.
 
-- **Without Supabase env vars (`.env.local` absent):** the app runs in **Local development mode** using schema-validated browser `localStorage`.
-- **With Supabase env vars configured:** the app switches to **Supabase Auth + PostgreSQL**, requiring sign-in and syncing players, sessions, matches, court reimbursements, and betting settlements across devices.
+- **Without Supabase env vars (`.env.local` absent):** runs in **Local development mode** using schema-validated browser `localStorage`.
+- **With Supabase env vars configured:** connects to **Supabase Auth + PostgreSQL**, automatically provisioning a workspace on first sign-in and syncing players, sessions, matches, court reimbursements, and betting settlements across devices.
 
 ## Checks
 
 ```bash
 npm test
+npx tsc --noEmit
 npm run lint
 npm run build
 ```
 
-The unit tests cover exact paise splits, team balancing, person-to-person payment direction, minimum-transfer settlement, player statistics, and the win-rate minimum.
+Unit tests cover exact paise court splits, participation counts, fair team suggestions, person-to-person betting directions, minimum-transfer settlements, session MVP scoring, and player statistics.
 
 ## Supabase Backend & Database Setup
 
 Database migrations live in `supabase/migrations/`:
-1. `202612060001_initial_schema.sql` — normalized tables (`groups`, `group_members`, `players`, `sessions`, `session_players`, `matches`, `match_players`, `betting_pairs`, `financial_transactions`, `court_payments`, `settlements`, `audit_log`), RLS policies, triggers, and `save_match_result` RPC.
-2. `202612090001_group_onboarding_and_rpcs.sql` — group invite codes, self-serve `create_group_with_owner` / `join_group_by_invite`, member directory & role management RPCs, and `delete_match_record`.
+1. `202612060001_initial_schema.sql` — tables, RLS policies, triggers, and `save_match_result` RPC.
+2. `202612090001_group_onboarding_and_rpcs.sql` — workspace management and `delete_match_record`.
+3. `202612090002_fix_court_share_update_trigger.sql` — allows recalculating court shares on active sessions.
+4. `202612090003_fix_session_delete_trigger.sql` — handles cascade deletes for eligible sessions cleanly.
+5. `202612110001_auto_workspace_and_summary_code.sql` — `ensure_user_workspace` auto-onboarding and public `get_session_summary_by_code` RPC.
+6. `202612120001_remove_skill_ratings.sql` — removes obsolete player skill rating fields safely.
 
-To connect your Supabase project:
-
-1. Create a Supabase project and enable Email authentication under **Authentication → Providers**.
-2. Push both migrations using the Supabase CLI:
-   ```bash
-   npx supabase link --project-ref <project-ref>
-   npx supabase db push
-   ```
-   *(Or run both SQL files in order in the Supabase SQL Editor.)*
-3. Copy `.env.example` to `.env.local` and set your project credentials:
-   ```env
-   NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
-   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<your-publishable-or-anon-key>
-   ```
-   *(Both `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` are supported.)*
-4. Restart `npm run dev`, sign up in the app, and create a badminton group (or join an existing one with an invite code). Organizers can promote members to `organizer` or `recorder` or keep them as `viewer` in **Settings**.
-
-Do not put a Supabase service-role key in `.env.local` for browser access or commit credentials.
+Copy `.env.example` to `.env.local` and set:
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<your-publishable-or-anon-key>
+```
 
 ## Deploying & Automation
 
-### Automatic Migrations (GitHub Actions)
-[supabase-migrations.yml](.github/workflows/supabase-migrations.yml) pushes `supabase/migrations/**` to Supabase on pushes to `main` (and supports manual runs via **Actions → Supabase Migrations → Run workflow**). Add these **Repository Secrets** in GitHub (**Settings → Secrets and variables → Actions**):
-
-- `SUPABASE_ACCESS_TOKEN` — personal access token from Supabase **Account → Access Tokens**
-- `SUPABASE_PROJECT_ID` — your Supabase project reference ID
-- `SUPABASE_DB_PASSWORD` — your Supabase database password
-
-[ci.yml](.github/workflows/ci.yml) runs `npm test`, `npx tsc --noEmit`, `npm run lint`, and `npm run build` on pushes and pull requests.
-
-### Vercel Deployment
-The Next.js app is Vercel-compatible (`npm run build` passes). Add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (or `NEXT_PUBLIC_SUPABASE_ANON_KEY`) to your Vercel environment variables and ensure `https://<your-vercel-domain>/auth/callback` is allowed in Supabase **Authentication → URL Configuration**.
+- [supabase-migrations.yml](.github/workflows/supabase-migrations.yml) pushes `supabase/migrations/**` on pushes to `main`.
+- [ci.yml](.github/workflows/ci.yml) runs `npm test`, `npx tsc --noEmit`, `npm run lint`, and `npm run build`.
+- Deploy directly to Vercel with `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and allow `https://<your-vercel-domain>/auth/callback` in Supabase **Authentication → URL Configuration**.

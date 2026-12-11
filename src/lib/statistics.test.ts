@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calculatePlayerStatistics, getLeaderboards } from "./statistics";
+import { calculatePlayerStatistics, calculateSessionMvp, getLeaderboards } from "./statistics";
 import type { BadmintonSession } from "./finance";
 import type { MatchRecord } from "./matches";
 
@@ -83,4 +83,34 @@ test("abandoned and in-progress matches do not count as played losses", () => {
   assert.equal(stats.wins, 0);
   assert.equal(stats.losses, 1);
   assert.equal(stats.winPercentage, 0);
+});
+
+test("session MVP requires at least 3 completed matches and returns shared MVPs on ties", () => {
+  const twoMatches = [makeMatch(1, "A"), makeMatch(2, "A")];
+  const insufficient = calculateSessionMvp([ids.a, ids.b, ids.c, ids.d], twoMatches, (id) => id);
+  assert.equal(insufficient.winners.length, 0);
+  assert.match(insufficient.explanation, /insufficient matches/i);
+
+  // Across 3 matches, Team A (a & b) wins all 3 -> both tie at 100.0 MVP score.
+  const threeMatches = [makeMatch(1, "A"), makeMatch(2, "A"), makeMatch(3, "A")];
+  const mvp = calculateSessionMvp([ids.a, ids.b, ids.c, ids.d], threeMatches, (id) => id);
+  assert.equal(mvp.winners.length, 2);
+  assert.deepEqual(mvp.winners.map((w) => w.playerId), [ids.a, ids.b]);
+  assert.equal(mvp.winners[0].mvpScore, 100);
+});
+
+test("session MVP weights 50% win rate, 30% wins, and 20% consistency and excludes abandoned matches", () => {
+  // Player a wins 3 of 4 matches (75% win rate); match 5 is abandoned so must be ignored.
+  const m1 = makeMatch(1, "A"); // a,b win
+  const m2 = makeMatch(2, "A"); // a,b win
+  const m3 = makeMatch(3, "A"); // a,b win
+  const m4 = makeMatch(4, "B"); // c,d win
+  const m5Abandoned: MatchRecord = { ...makeMatch(5, "A"), winningTeam: null, status: "abandoned" };
+
+  const mvp = calculateSessionMvp([ids.a, ids.b, ids.c, ids.d], [m1, m2, m3, m4, m5Abandoned], (id) => id);
+  assert.equal(mvp.maxMatchesPlayed, 4);
+  assert.equal(mvp.winners.length, 2);
+  // Win rate 75 * 0.5 = 37.5; wins 3/3 * 30 = 30; consistency 4/4 * 20 = 20 -> 87.5.
+  assert.equal(mvp.winners[0].mvpScore, 87.5);
+  assert.equal(mvp.winners[0].matchesPlayed, 4);
 });

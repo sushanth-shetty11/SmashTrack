@@ -9,6 +9,9 @@ import { getPlayerInitials, skillDescriptions, skillNames, type Player } from "@
 import type { BettingPayment } from "@/lib/settlement";
 import { calculatePlayerStatistics } from "@/lib/statistics";
 
+const monthYearFormatter = new Intl.DateTimeFormat("en", { month: "short", year: "numeric" });
+const shortDateFormatter = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" });
+
 export default function PlayersPage({
   activePlayerCount,
   canManage,
@@ -107,7 +110,7 @@ export default function PlayersPage({
               <span className="player-avatar">{getPlayerInitials(player.name)}</span>
               <span className="player-name-copy">
                 <button className="player-open-button" onClick={() => setDetailPlayerId(player.id)} type="button">{player.name}</button>
-                <span>Added {new Intl.DateTimeFormat("en", { month: "short", year: "numeric" }).format(new Date(player.createdAt))}</span>
+                <span>Added {monthYearFormatter.format(new Date(player.createdAt))}</span>
               </span>
             </div>
             <div className="player-rating-cell">
@@ -186,7 +189,7 @@ export default function PlayersPage({
                       <strong>Match {match.matchNumber}</strong>
                       <small>Partner: {partnerNames || "—"}</small>
                     </span>
-                    <time>{new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(new Date(match.createdAt))}</time>
+                    <time>{shortDateFormatter.format(new Date(match.createdAt))}</time>
                   </div>
                 );
               })}

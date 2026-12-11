@@ -86,6 +86,9 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
   const [bootstrap, setBootstrap] = useState<WorkspaceBootstrap>(initialBootstrap);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingCoalescedTasksRef = useRef(
+    new Map<string, () => Promise<{ ok: true } | { ok: false; error: string }>>(),
+  );
   const isOnline = useOnlineStatus();
   const { toasts, showToast, dismissToast } = useToast();
 
@@ -113,10 +116,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
   const [playerPendingDeletion, setPlayerPendingDeletion] = useState<Player | null>(null);
   const [playerDeleteBlocker, setPlayerDeleteBlocker] = useState("");
   const [playerDeleteError, setPlayerDeleteError] = useState("");
-  const [playerName, setPlayerName] = useState("");
-  const [skillRating, setSkillRating] = useState(1);
-  const [playerIsActive, setPlayerIsActive] = useState(true);
-  const [formError, setFormError] = useState("");
+  const [playerDialogDefaults, setPlayerDialogDefaults] = useState({ name: "", skillRating: 1, isActive: true });
   const [storageError, setStorageError] = useState("");
   const [search, setSearch] = useState("");
 
@@ -172,12 +172,31 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     }
   }
 
-  /** Serialize background Supabase mutations in strict FIFO order so dependent inserts/updates never race. */
-  function queueGroupSync(groupId: string, task: () => Promise<{ ok: true } | { ok: false; error: string }>) {
+  /** Serialize background Supabase mutations in strict FIFO order while coalescing superseded patch updates. */
+  function queueGroupSync(
+    groupId: string,
+    task: () => Promise<{ ok: true } | { ok: false; error: string }>,
+    coalesceKey?: string,
+  ) {
+    if (coalesceKey) {
+      const alreadyQueued = pendingCoalescedTasksRef.current.has(coalesceKey);
+      pendingCoalescedTasksRef.current.set(coalesceKey, task);
+      if (alreadyQueued) {
+        return;
+      }
+    }
+
     setPendingSyncCount((count) => count + 1);
     syncQueueRef.current = syncQueueRef.current
       .then(async () => {
-        const result = await task();
+        const nextTask = coalesceKey
+          ? (() => {
+            const latest = pendingCoalescedTasksRef.current.get(coalesceKey);
+            pendingCoalescedTasksRef.current.delete(coalesceKey);
+            return latest ?? task;
+          })()
+          : task;
+        const result = await nextTask();
         if (!result.ok) {
           setStorageError(result.error);
           showToast(result.error, "error");
@@ -187,6 +206,9 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
         }
       })
       .catch(async () => {
+        if (coalesceKey) {
+          pendingCoalescedTasksRef.current.delete(coalesceKey);
+        }
         setStorageError("Could not sync changes. Restoring latest group data.");
         showToast("Sync error. Restoring group data.", "error");
         await refreshWorkspace(groupId);
@@ -221,31 +243,18 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
   function openAddPlayer() {
     if (!canManage) return;
     setEditingPlayerId(null);
-    setPlayerName("");
-    setSkillRating(1);
-    setPlayerIsActive(true);
-    setFormError("");
+    setPlayerDialogDefaults({ name: "", skillRating: 1, isActive: true });
     setIsPlayerDialogOpen(true);
   }
 
   function openEditPlayer(player: Player) {
     if (!canManage) return;
     setEditingPlayerId(player.id);
-    setPlayerName(player.name);
-    setSkillRating(player.skillRating);
-    setPlayerIsActive(player.isActive);
-    setFormError("");
+    setPlayerDialogDefaults({ name: player.name, skillRating: player.skillRating, isActive: player.isActive });
     setIsPlayerDialogOpen(true);
   }
 
-  function savePlayer(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const result = playerFormSchema.safeParse({ name: playerName, skillRating });
-    if (!result.success) {
-      setFormError(result.error.issues[0]?.message ?? "Check the player details.");
-      return;
-    }
-
+  function savePlayer(draft: { name: string; skillRating: number; isActive: boolean }): boolean {
     if (isSupabaseMode && activeGroup) {
       const groupId = activeGroup.id;
       const targetPlayerId = editingPlayerId;
@@ -253,24 +262,28 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
         patchWorkspaceData((data) => ({
           ...data,
           players: data.players.map((player) => player.id === targetPlayerId
-            ? { ...player, name: result.data.name, skillRating: result.data.skillRating, isActive: playerIsActive }
+            ? { ...player, name: draft.name, skillRating: draft.skillRating, isActive: draft.isActive }
             : player),
         }));
-        queueGroupSync(groupId, () => apiJson(`/api/players/${targetPlayerId}`, {
-          method: "PATCH",
-          body: JSON.stringify({
-            groupId,
-            name: result.data.name,
-            skillRating: result.data.skillRating,
-            isActive: playerIsActive,
+        queueGroupSync(
+          groupId,
+          () => apiJson(`/api/players/${targetPlayerId}`, {
+            method: "PATCH",
+            body: JSON.stringify({
+              groupId,
+              name: draft.name,
+              skillRating: draft.skillRating,
+              isActive: draft.isActive,
+            }),
           }),
-        }));
-        showToast(`Updated ${result.data.name}.`);
+          `player:${targetPlayerId}`,
+        );
+        showToast(`Updated ${draft.name}.`);
       } else {
         const newPlayer: Player = {
           id: crypto.randomUUID(),
-          name: result.data.name,
-          skillRating: result.data.skillRating,
+          name: draft.name,
+          skillRating: draft.skillRating,
           isActive: true,
           createdAt: new Date().toISOString(),
         };
@@ -290,31 +303,31 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
         showToast(`Added ${newPlayer.name}.`);
       }
       setIsPlayerDialogOpen(false);
-      return;
+      return true;
     }
 
     try {
       if (editingPlayerId) {
         playersStore.update((current) => current.map((player) => player.id === editingPlayerId
-          ? { ...player, name: result.data.name, skillRating: result.data.skillRating, isActive: playerIsActive }
+          ? { ...player, name: draft.name, skillRating: draft.skillRating, isActive: draft.isActive }
           : player));
-        showToast(`Updated ${result.data.name}.`);
+        showToast(`Updated ${draft.name}.`);
       } else {
         playersStore.update((current) => [...current, {
           id: crypto.randomUUID(),
-          name: result.data.name,
-          skillRating: result.data.skillRating,
+          name: draft.name,
+          skillRating: draft.skillRating,
           isActive: true,
           createdAt: new Date().toISOString(),
         }]);
-        showToast(`Added ${result.data.name}.`);
+        showToast(`Added ${draft.name}.`);
       }
       setStorageError("");
     } catch {
-      setFormError("This browser could not save the roster. Check available storage and try again.");
-      return;
+      return false;
     }
     setIsPlayerDialogOpen(false);
+    return true;
   }
 
   function requestDeletePlayer(player: Player) {
@@ -632,15 +645,19 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
           ? data.sessions.map((current) => current.id === singleResult.data.id ? singleResult.data : current)
           : [...data.sessions, singleResult.data],
       }));
-      queueGroupSync(groupId, () => isExisting
-        ? apiJson(`/api/sessions/${singleResult.data.id}`, {
-          method: "PATCH",
-          body: JSON.stringify({ groupId, session: singleResult.data }),
-        })
-        : apiJson("/api/sessions", {
-          method: "POST",
-          body: JSON.stringify({ groupId, session: singleResult.data }),
-        }));
+      queueGroupSync(
+        groupId,
+        () => isExisting
+          ? apiJson(`/api/sessions/${singleResult.data.id}`, {
+            method: "PATCH",
+            body: JSON.stringify({ groupId, session: singleResult.data }),
+          })
+          : apiJson("/api/sessions", {
+            method: "POST",
+            body: JSON.stringify({ groupId, session: singleResult.data }),
+          }),
+        isExisting ? `session:${singleResult.data.id}` : undefined,
+      );
       return true;
     }
 
@@ -1122,15 +1139,12 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
       {isPlayerDialogOpen && (
         <PlayerFormDialog
           editingPlayerId={editingPlayerId}
-          formError={formError}
-          isActive={playerIsActive}
-          onChangeIsActive={setPlayerIsActive}
-          onChangeName={setPlayerName}
-          onChangeSkillRating={setSkillRating}
+          initialIsActive={playerDialogDefaults.isActive}
+          initialName={playerDialogDefaults.name}
+          initialSkillRating={playerDialogDefaults.skillRating}
+          key={editingPlayerId ?? "new-player"}
           onClose={() => setIsPlayerDialogOpen(false)}
-          onSubmit={savePlayer}
-          playerName={playerName}
-          skillRating={skillRating}
+          onSave={savePlayer}
         />
       )}
 

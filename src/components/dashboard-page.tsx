@@ -1,6 +1,7 @@
 "use client";
 
 import { ArrowRight, BadgeIndianRupee, CalendarDays, Shuttlecock, Trophy, UsersRound } from "lucide-react";
+import { useMemo } from "react";
 import { SkillRating, Stat, type Section } from "@/components/ui-primitives";
 import { formatPaise, formatSessionDate, type BadmintonSession } from "@/lib/finance";
 import type { MatchRecord } from "@/lib/matches";
@@ -34,17 +35,24 @@ export default function DashboardPage({
   players: Player[];
   sessions: BadmintonSession[];
 }) {
-  const activePlayers = players.filter((player) => player.isActive);
-  const completedMatches = matches.filter((match) => match.status === "completed");
-  const leaders = getLeaderboards(activePlayers.map((player) => player.id), matches, sessions, bettingPayments);
-  const totalOutstandingPaise =
-    getCourtOutstandingPaise(sessions)
-    + getBettingOutstandingPaise(getBettingBalances(matches, bettingPayments));
+  const activePlayers = useMemo(() => players.filter((player) => player.isActive), [players]);
+  const completedMatches = useMemo(() => matches.filter((match) => match.status === "completed"), [matches]);
+  const leaders = useMemo(
+    () => getLeaderboards(activePlayers.map((player) => player.id), matches, sessions, bettingPayments),
+    [activePlayers, matches, sessions, bettingPayments],
+  );
+  const totalOutstandingPaise = useMemo(
+    () => getCourtOutstandingPaise(sessions) + getBettingOutstandingPaise(getBettingBalances(matches, bettingPayments)),
+    [sessions, matches, bettingPayments],
+  );
 
-  const openSession = [...sessions]
-    .filter((session) => session.status === "active" || session.status === "scheduled")
-    .sort((a, b) => (a.status === "active" ? -1 : 1) - (b.status === "active" ? -1 : 1)
-      || `${b.sessionDate}T${b.startTime}`.localeCompare(`${a.sessionDate}T${a.startTime}`))[0] ?? null;
+  const openSession = useMemo(
+    () => [...sessions]
+      .filter((session) => session.status === "active" || session.status === "scheduled")
+      .sort((a, b) => (a.status === "active" ? -1 : 1) - (b.status === "active" ? -1 : 1)
+        || `${b.sessionDate}T${b.startTime}`.localeCompare(`${a.sessionDate}T${a.startTime}`))[0] ?? null,
+    [sessions],
+  );
 
   return (
     <>

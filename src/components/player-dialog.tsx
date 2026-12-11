@@ -1,32 +1,42 @@
 "use client";
 
 import { Check, Trash2, X } from "lucide-react";
-import type { FormEvent } from "react";
-import { skillNames, type Player } from "@/lib/players";
+import { useState, type FormEvent } from "react";
+import { playerFormSchema, skillNames, type Player } from "@/lib/players";
 
 export function PlayerFormDialog({
   editingPlayerId,
-  playerName,
-  skillRating,
-  isActive,
-  formError,
-  onChangeName,
-  onChangeSkillRating,
-  onChangeIsActive,
+  initialName,
+  initialSkillRating,
+  initialIsActive,
   onClose,
-  onSubmit,
+  onSave,
 }: {
   editingPlayerId: string | null;
-  playerName: string;
-  skillRating: number;
-  isActive: boolean;
-  formError: string;
-  onChangeName: (name: string) => void;
-  onChangeSkillRating: (rating: number) => void;
-  onChangeIsActive: (active: boolean) => void;
+  initialName: string;
+  initialSkillRating: number;
+  initialIsActive: boolean;
   onClose: () => void;
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onSave: (draft: { name: string; skillRating: number; isActive: boolean }) => boolean;
 }) {
+  const [playerName, setPlayerName] = useState(initialName);
+  const [skillRating, setSkillRating] = useState(initialSkillRating);
+  const [isActive, setIsActive] = useState(initialIsActive);
+  const [formError, setFormError] = useState("");
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const result = playerFormSchema.safeParse({ name: playerName, skillRating });
+    if (!result.success) {
+      setFormError(result.error.issues[0]?.message ?? "Check the player details.");
+      return;
+    }
+    const saved = onSave({ name: result.data.name, skillRating: result.data.skillRating, isActive });
+    if (!saved) {
+      setFormError("Could not save the player. Check browser storage and try again.");
+    }
+  }
+
   return (
     <div
       className="modal-backdrop"
@@ -44,7 +54,7 @@ export function PlayerFormDialog({
             <X size={17} />
           </button>
         </div>
-        <form onSubmit={onSubmit}>
+        <form onSubmit={handleSubmit}>
           <div className="field">
             <label htmlFor="player-name">Player name</label>
             <input
@@ -52,14 +62,14 @@ export function PlayerFormDialog({
               autoComplete="off"
               id="player-name"
               maxLength={40}
-              onChange={(event) => onChangeName(event.target.value)}
+              onChange={(event) => setPlayerName(event.target.value)}
               placeholder="Type a name"
               value={playerName}
             />
           </div>
           <div className="field">
             <label htmlFor="player-rating">Skill level</label>
-            <select id="player-rating" onChange={(event) => onChangeSkillRating(Number(event.target.value))} value={skillRating}>
+            <select id="player-rating" onChange={(event) => setSkillRating(Number(event.target.value))} value={skillRating}>
               {[1, 2, 3, 4, 5].map((rating) => (
                 <option key={rating} value={rating}>{rating} · {skillNames[rating]}</option>
               ))}
@@ -72,7 +82,7 @@ export function PlayerFormDialog({
                 <input
                   checked={isActive}
                   id="player-active"
-                  onChange={(event) => onChangeIsActive(event.target.checked)}
+                  onChange={(event) => setIsActive(event.target.checked)}
                   type="checkbox"
                 />
                 <span>Active in group roster</span>

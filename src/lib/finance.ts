@@ -85,13 +85,30 @@ export function parseRupeesToPaise(value: string): number | null {
   return Number.isSafeInteger(total) ? total : null;
 }
 
+const inrZeroDecimals = new Intl.NumberFormat("en-IN", {
+  style: "currency",
+  currency: "INR",
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
+});
+
+const inrTwoDecimals = new Intl.NumberFormat("en-IN", {
+  style: "currency",
+  currency: "INR",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const sessionDateFormatter = new Intl.DateTimeFormat("en", {
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
 export function formatPaise(amountPaise: number): string {
-  return new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    minimumFractionDigits: amountPaise % 100 === 0 ? 0 : 2,
-    maximumFractionDigits: 2,
-  }).format(amountPaise / 100);
+  const formatter = amountPaise % 100 === 0 ? inrZeroDecimals : inrTwoDecimals;
+  return formatter.format(amountPaise / 100);
 }
 
 /** Format paise as a fixed two-decimal rupee string for controlled text inputs. */
@@ -101,12 +118,7 @@ export function paiseToRupeeInput(amountPaise: number): string {
 
 /** Format an ISO YYYY-MM-DD session date for display in session headers. */
 export function formatSessionDate(sessionDate: string): string {
-  return new Intl.DateTimeFormat("en", {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }).format(new Date(`${sessionDate}T00:00:00`));
+  return sessionDateFormatter.format(new Date(`${sessionDate}T00:00:00`));
 }
 
 /** Return today's local calendar date as YYYY-MM-DD for date inputs. */

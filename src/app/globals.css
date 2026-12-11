@@ -231,8 +231,7 @@ h2,
 
 .topbar {
   align-items: center;
-  backdrop-filter: blur(10px);
-  background: rgba(250, 245, 232, 0.92);
+  background: var(--surface);
   border-bottom: 1.5px solid var(--line);
   display: flex;
   height: 64px;
@@ -3836,8 +3835,7 @@ h2,
 
   .mobile-header {
     align-items: center;
-    backdrop-filter: blur(12px);
-    background: rgba(255, 253, 248, 0.95);
+    background: var(--surface);
     border-bottom: 1.5px solid var(--line);
     display: flex;
     height: calc(58px + env(safe-area-inset-top));
@@ -4228,8 +4226,7 @@ h2,
   }
 
   .mobile-nav {
-    backdrop-filter: blur(12px);
-    background: rgba(255, 253, 248, 0.97);
+    background: var(--surface);
     border-top: 2px solid var(--ink);
     bottom: 0;
     display: grid;

@@ -86,13 +86,7 @@ export default function PlayerSelect({
     const left = Math.max(8, Math.min(bounds.left, window.innerWidth - width - 8));
     const gap = 4;
     const desiredHeight = Math.min(240, options.length * 40);
-    const actionRow = triggerRef.current.closest(".workflow-panel, .modal")
-      ?.querySelector<HTMLElement>(".workflow-actions, .modal-actions");
-    const actionRowTop = actionRow?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY;
-    const spaceBeforeActions = actionRowTop > bounds.bottom
-      ? actionRowTop - bounds.bottom - gap
-      : Number.POSITIVE_INFINITY;
-    const availableBelow = Math.min(window.innerHeight - bounds.bottom - gap - 8, spaceBeforeActions);
+    const availableBelow = window.innerHeight - bounds.bottom - gap - 8;
     const availableAbove = bounds.top - gap - 8;
     const opensAbove = availableBelow < desiredHeight && availableAbove > availableBelow;
     const availableHeight = Math.max(72, Math.min(240, opensAbove ? availableAbove : availableBelow));

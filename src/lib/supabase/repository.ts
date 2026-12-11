@@ -314,21 +314,33 @@ export async function getWorkspaceBootstrap(requestedGroupId?: string | null): P
   }
 
   const supabase = await createSupabaseServerClient();
-  const { data: userData, error: userError } = await supabase.auth.getUser();
-  if (userError || !userData.user) {
-    return {
-      mode: "supabase",
-      supabaseConfig,
-      user: null,
-      groups: [],
-      activeGroup: null,
-      data: emptyWorkspaceData,
-    };
+  const { data: claimsData, error: claimsError } = await supabase.auth.getClaims();
+  const claims = claimsData?.claims as { sub?: string; email?: string; user_metadata?: { full_name?: string; name?: string } } | undefined;
+
+  let userId = claims?.sub ?? null;
+  let userEmail = claims?.email ?? null;
+  let userMetadata = claims?.user_metadata;
+
+  if (claimsError || !userId) {
+    const { data: userData, error: userError } = await supabase.auth.getUser();
+    if (userError || !userData.user) {
+      return {
+        mode: "supabase",
+        supabaseConfig,
+        user: null,
+        groups: [],
+        activeGroup: null,
+        data: emptyWorkspaceData,
+      };
+    }
+    userId = userData.user.id;
+    userEmail = userData.user.email ?? "Signed-in player";
+    userMetadata = userData.user.user_metadata as { full_name?: string; name?: string } | undefined;
   }
 
   const user = {
-    id: userData.user.id,
-    email: userData.user.email ?? "Signed-in player",
+    id: userId,
+    email: userEmail ?? "Signed-in player",
   };
 
   const { data: groupRows, error: groupsError } = await supabase.rpc("get_my_groups");
@@ -340,8 +352,7 @@ export async function getWorkspaceBootstrap(requestedGroupId?: string | null): P
 
   // Auto-provision a personal workspace on first sign-in so users land directly on the dashboard.
   if (groups.length === 0) {
-    const metadata = userData.user.user_metadata as { full_name?: string; name?: string } | undefined;
-    const rawName = (metadata?.full_name || metadata?.name || user.email.split("@")[0] || "").trim();
+    const rawName = (userMetadata?.full_name || userMetadata?.name || user.email.split("@")[0] || "").trim();
     const defaultWorkspaceName = rawName ? `${rawName}’s SmashTrack` : "My SmashTrack";
 
     const ensured = await supabase.rpc("ensure_user_workspace", {
@@ -393,6 +404,12 @@ export async function requireAuthenticatedContext() {
   }
 
   const supabase = await createSupabaseServerClient();
+  const { data: claimsData, error: claimsError } = await supabase.auth.getClaims();
+  const claims = claimsData?.claims as { sub?: string } | undefined;
+  if (!claimsError && claims?.sub) {
+    return { supabase, userId: claims.sub };
+  }
+
   const { data, error } = await supabase.auth.getUser();
   if (error || !data.user) {
     return {
@@ -400,7 +417,7 @@ export async function requireAuthenticatedContext() {
     };
   }
 
-  return { supabase, user: data.user };
+  return { supabase, userId: data.user.id };
 }
 
 export async function requireManageGroupContext(_groupId: string) {

@@ -163,3 +163,5 @@ begin
   return p_match_id;
 end;
 $$;
+
+notify pgrst, 'reload schema';

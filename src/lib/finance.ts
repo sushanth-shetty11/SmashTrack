@@ -22,6 +22,7 @@ export const sessionSchema = z.object({
   bookedByPlayerId: z.string().uuid(),
   defaultBetPaise: z.number().int().nonnegative(),
   status: sessionStatusSchema,
+  summaryCode: z.string().trim().min(4).max(16).optional(),
   playerIds: z.array(z.string().uuid()).min(1).refine((ids) => new Set(ids).size === ids.length, "Session players must be unique."),
   playersConfirmed: z.boolean().default(false),
   workflowStep: sessionWorkflowStepSchema.default("players"),
@@ -112,4 +113,13 @@ export function formatSessionDate(sessionDate: string): string {
 export function localDateInputValue(): string {
   const today = new Date();
   return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+}
+
+const summaryCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+/** Generate an easy-to-read 8-character uppercase share code for a session summary. */
+export function generateSummaryCode(length = 8): string {
+  const bytes = new Uint8Array(length);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => summaryCodeAlphabet[byte % summaryCodeAlphabet.length]).join("");
 }

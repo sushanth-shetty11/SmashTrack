@@ -7,9 +7,9 @@ import { getSupabaseConfig, isSupabaseConfigured } from "@/lib/supabase/config";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import {
   emptyWorkspaceData,
-  type GroupMember,
   type GroupRole,
   type GroupSummary,
+  type SessionSummaryLookup,
   type WorkspaceBootstrap,
   type WorkspaceData,
 } from "@/lib/workspace-types";
@@ -18,13 +18,6 @@ type GroupRow = {
   id: string;
   name: string;
   invite_code: string | null;
-  role: GroupRole;
-  created_at: string;
-};
-
-type MemberRow = {
-  user_id: string;
-  email: string;
   role: GroupRole;
   created_at: string;
 };
@@ -47,6 +40,7 @@ type SessionRow = {
   booked_by_player_id: string;
   default_bet_paise: number | string;
   status: BadmintonSession["status"];
+  summary_code?: string | null;
   players_confirmed: boolean;
   workflow_step: BadmintonSession["workflowStep"];
   draft_team_a_player_ids: string[] | null;
@@ -137,7 +131,6 @@ export async function loadGroupWorkspaceData(
     matchPlayersRes,
     bettingPairsRes,
     settlementsRes,
-    membersRes,
   ] = await Promise.all([
     supabase
       .from("players")
@@ -147,7 +140,7 @@ export async function loadGroupWorkspaceData(
     supabase
       .from("sessions")
       .select(
-        "id, name, session_date, start_time, end_time, court_cost_paise, booked_by_player_id, default_bet_paise, status, players_confirmed, workflow_step, draft_team_a_player_ids, draft_team_b_player_ids, draft_betting_pairs, created_at",
+        "id, name, session_date, start_time, end_time, court_cost_paise, booked_by_player_id, default_bet_paise, status, summary_code, players_confirmed, workflow_step, draft_team_a_player_ids, draft_team_b_player_ids, draft_betting_pairs, created_at",
       )
       .eq("group_id", groupId)
       .order("session_date", { ascending: false }),
@@ -182,7 +175,6 @@ export async function loadGroupWorkspaceData(
       .eq("group_id", groupId)
       .eq("settlement_type", "betting")
       .order("created_at", { ascending: true }),
-    supabase.rpc("get_group_members", { p_group_id: groupId }),
   ]);
 
   const errors = [
@@ -194,7 +186,6 @@ export async function loadGroupWorkspaceData(
     matchPlayersRes.error,
     bettingPairsRes.error,
     settlementsRes.error,
-    membersRes.error,
   ].filter(Boolean);
   if (errors.length > 0) {
     throw new Error(errors[0]?.message ?? "Could not load group workspace.");
@@ -237,6 +228,7 @@ export async function loadGroupWorkspaceData(
       bookedByPlayerId: row.booked_by_player_id,
       defaultBetPaise: Number(row.default_bet_paise),
       status: row.status,
+      summaryCode: row.summary_code ?? undefined,
       playerIds,
       playersConfirmed: row.players_confirmed,
       workflowStep: row.workflow_step,
@@ -305,14 +297,7 @@ export async function loadGroupWorkspaceData(
     createdAt: row.created_at,
   }));
 
-  const members: GroupMember[] = ((membersRes.data ?? []) as MemberRow[]).map((row) => ({
-    userId: row.user_id,
-    email: row.email,
-    role: row.role,
-    createdAt: row.created_at,
-  }));
-
-  return { players, sessions, matches, bettingPayments, members };
+  return { players, sessions, matches, bettingPayments, members: [] };
 }
 
 export async function getWorkspaceBootstrap(requestedGroupId?: string | null): Promise<WorkspaceBootstrap> {
@@ -351,7 +336,31 @@ export async function getWorkspaceBootstrap(requestedGroupId?: string | null): P
     throw new Error(groupsError.message);
   }
 
-  const groups = ((groupRows ?? []) as GroupRow[]).map(mapGroupRow);
+  let groups = ((groupRows ?? []) as GroupRow[]).map(mapGroupRow);
+
+  // Auto-provision a personal workspace on first sign-in so users land directly on the dashboard.
+  if (groups.length === 0) {
+    const metadata = userData.user.user_metadata as { full_name?: string; name?: string } | undefined;
+    const rawName = (metadata?.full_name || metadata?.name || user.email.split("@")[0] || "").trim();
+    const defaultWorkspaceName = rawName ? `${rawName}’s SmashTrack` : "My SmashTrack";
+
+    const ensured = await supabase.rpc("ensure_user_workspace", {
+      p_default_name: defaultWorkspaceName,
+    });
+    if (!ensured.error && Array.isArray(ensured.data) && ensured.data.length > 0) {
+      groups = (ensured.data as GroupRow[]).map(mapGroupRow);
+    } else {
+      const created = await supabase.rpc("create_group_with_owner", {
+        p_name: defaultWorkspaceName,
+      });
+      if (!created.error && Array.isArray(created.data) && created.data.length > 0) {
+        groups = (created.data as GroupRow[]).map((row) =>
+          mapGroupRow({ ...row, created_at: new Date().toISOString() }),
+        );
+      }
+    }
+  }
+
   const activeGroup = groups.find((group) => group.id === requestedGroupId) ?? groups[0] ?? null;
 
   if (!activeGroup) {
@@ -399,6 +408,24 @@ export async function requireManageGroupContext(_groupId: string) {
   // avoiding an extra group_members roundtrip on every mutation.
   void _groupId;
   return requireAuthenticatedContext();
+}
+
+export async function loadSessionSummaryByCode(code: string): Promise<SessionSummaryLookup | null> {
+  if (!isSupabaseConfigured()) return null;
+  const normalized = code.trim().toUpperCase();
+  if (!normalized) return null;
+
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase.rpc("get_session_summary_by_code", {
+    p_code: normalized,
+  });
+  if (error) {
+    throw new Error(error.message);
+  }
+  if (!data || typeof data !== "object") {
+    return null;
+  }
+  return data as SessionSummaryLookup;
 }
 
 export function apiError(message: string, status = 400) {

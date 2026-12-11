@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, CalendarDays, Check, CirclePlus, Pencil, ShieldAlert, Trash2, X } from "lucide-react";
+import { ArrowRight, CalendarDays, Check, CirclePlus, Copy, Pencil, ShieldAlert, Trash2, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import ConfirmDialog from "@/components/confirm-dialog";
 import SessionWorkflow from "@/components/session-workflow";
@@ -130,6 +130,15 @@ export default function SessionsPage({
     onNotify(`${formatPaise(amountPaise)} court payment recorded.`);
   }
 
+  async function copySummaryCode(code: string) {
+    try {
+      await navigator.clipboard.writeText(code);
+      onNotify(`Summary code ${code} copied.`);
+    } catch {
+      onNotify(`Summary code: ${code}`, "info");
+    }
+  }
+
   const orderedSessions = [...sessions].sort((a, b) =>
     `${b.sessionDate}T${b.startTime}`.localeCompare(`${a.sessionDate}T${a.startTime}`));
   const selectedSession = sessions.find((session) => session.id === selectedSessionId);
@@ -256,7 +265,21 @@ export default function SessionsPage({
               </div>
 
               <div className="session-card-footer">
-                <span>{session.playerIds.length} attending · {session.status === "scheduled" ? "Not started" : session.status === "active" ? "In progress" : "Session closed"}</span>
+                <div className="session-footer-meta">
+                  <span>{session.playerIds.length} attending · {session.status === "scheduled" ? "Not started" : session.status === "active" ? "In progress" : session.status === "cancelled" ? "Cancelled" : "Session closed"}</span>
+                  {session.summaryCode && session.status !== "cancelled" && (
+                    <button
+                      aria-label={`Copy summary code ${session.summaryCode}`}
+                      className="summary-code-chip"
+                      onClick={() => void copySummaryCode(session.summaryCode!)}
+                      title="Copy session summary code"
+                      type="button"
+                    >
+                      <Copy size={12} />
+                      <span>Code: {session.summaryCode}</span>
+                    </button>
+                  )}
+                </div>
                 <div>
                   {canManage && session.status === "scheduled" && <button className="text-action" onClick={() => requestCancelSession(session)} type="button">Cancel session</button>}
                   {canManage && canDeleteSession(session, matches.filter((match) => match.sessionId === session.id).length) && <button aria-label={`Delete ${session.name}`} className="icon-button delete-session-button" onClick={() => requestDeleteSession(session)} title="Delete session" type="button"><Trash2 size={15} /></button>}

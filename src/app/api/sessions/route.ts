@@ -35,6 +35,7 @@ export async function POST(request: Request) {
       booked_by_player_id: session.bookedByPlayerId,
       default_bet_paise: session.defaultBetPaise,
       status: session.status,
+      ...(session.summaryCode ? { summary_code: session.summaryCode } : {}),
       players_confirmed: session.playersConfirmed,
       workflow_step: session.workflowStep,
       draft_team_a_player_ids: session.draftTeamAPlayerIds,

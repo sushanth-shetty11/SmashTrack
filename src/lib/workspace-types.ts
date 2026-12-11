@@ -33,6 +33,12 @@ export type WorkspaceData = {
   members: GroupMember[];
 };
 
+export type SessionSummaryLookup = {
+  session: BadmintonSession;
+  players: Player[];
+  matches: MatchRecord[];
+};
+
 export type WorkspaceBootstrap = {
   mode: "local" | "supabase";
   supabaseConfig: { url: string; anonKey: string } | null;

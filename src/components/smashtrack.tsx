@@ -14,7 +14,6 @@ import {
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import AuthScreen from "@/components/auth-screen";
 import DashboardPage from "@/components/dashboard-page";
-import GroupOnboarding from "@/components/group-onboarding";
 import MatchesPage from "@/components/matches-page";
 import { DeletePlayerDialog, PlayerFormDialog } from "@/components/player-dialog";
 import PlayersPage from "@/components/players-page";
@@ -32,6 +31,7 @@ import { useOnlineStatus } from "@/hooks/use-pwa-install";
 import { useToast } from "@/hooks/use-toast";
 import {
   canDeleteSession,
+  generateSummaryCode,
   parseRupeesToPaise,
   sessionSchema,
   sessionsSchema,
@@ -53,7 +53,7 @@ import {
   sessionsStore,
 } from "@/lib/stores";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
-import type { GroupRole, GroupSummary, WorkspaceBootstrap, WorkspaceData } from "@/lib/workspace-types";
+import type { WorkspaceBootstrap, WorkspaceData } from "@/lib/workspace-types";
 
 const primaryNavigation: { id: Exclude<Section, "settings">; label: string; icon: LucideIcon }[] = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -84,7 +84,6 @@ async function apiJson<T>(url: string, init: RequestInit): Promise<{ ok: true; d
 
 export default function SmashTrack({ initialBootstrap }: { initialBootstrap: WorkspaceBootstrap }) {
   const [bootstrap, setBootstrap] = useState<WorkspaceBootstrap>(initialBootstrap);
-  const [showGroupSetup, setShowGroupSetup] = useState(false);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
   const isOnline = useOnlineStatus();
@@ -157,13 +156,20 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     }));
   }
 
-  async function refreshWorkspace(targetGroupId?: string | null) {
+  async function refreshWorkspace(targetGroupId?: string | null): Promise<{ ok: boolean; authenticated: boolean; error?: string }> {
     const query = targetGroupId ? `?groupId=${encodeURIComponent(targetGroupId)}` : "";
-    const response = await fetch(`/api/workspace${query}`, { cache: "no-store" });
-    if (!response.ok) return false;
-    const next = (await response.json()) as WorkspaceBootstrap;
-    setBootstrap(next);
-    return true;
+    try {
+      const response = await fetch(`/api/workspace${query}`, { cache: "no-store" });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        return { ok: false, authenticated: false, error: body.error ?? "Could not load workspace." };
+      }
+      const next = (await response.json()) as WorkspaceBootstrap;
+      setBootstrap(next);
+      return { ok: true, authenticated: Boolean(next.user) };
+    } catch {
+      return { ok: false, authenticated: false, error: "Network error while loading your workspace." };
+    }
   }
 
   /** Serialize background Supabase mutations in strict FIFO order so dependent inserts/updates never race. */
@@ -196,45 +202,16 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     const supabase = createSupabaseBrowserClient(bootstrap.supabaseConfig);
     await supabase.auth.signOut();
     setSelectedSessionId(null);
-    setShowGroupSetup(false);
     setSection("dashboard");
     await refreshWorkspace(null);
-  }
-
-  async function handleGroupReady(group: GroupSummary) {
-    setShowGroupSetup(false);
-    setSelectedSessionId(null);
-    setSection("dashboard");
-    await refreshWorkspace(group.id);
-    showToast(`Switched to ${group.name}.`);
-  }
-
-  async function handleSelectGroup(groupId: string) {
-    await syncQueueRef.current;
-    setSelectedSessionId(null);
-    await refreshWorkspace(groupId);
   }
 
   if (isSupabaseMode && !bootstrap.user) {
     return (
       <>
         <AuthScreen
-          onAuthenticated={async () => { await refreshWorkspace(null); }}
+          onAuthenticated={() => refreshWorkspace(null)}
           supabaseConfig={bootstrap.supabaseConfig}
-        />
-        <ToastViewport onDismiss={dismissToast} toasts={toasts} />
-      </>
-    );
-  }
-
-  if (isSupabaseMode && bootstrap.user && (!activeGroup || showGroupSetup)) {
-    return (
-      <>
-        <GroupOnboarding
-          onCancel={activeGroup ? () => setShowGroupSetup(false) : undefined}
-          onGroupReady={handleGroupReady}
-          onSignOut={handleSignOut}
-          user={bootstrap.user}
         />
         <ToastViewport onDismiss={dismissToast} toasts={toasts} />
       </>
@@ -613,6 +590,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
       bookedByPlayerId: draft.bookedByPlayerId,
       defaultBetPaise,
       status: editingSession?.status ?? "scheduled",
+      summaryCode: editingSession?.summaryCode ?? generateSummaryCode(),
       playerIds: draft.playerIds,
       playersConfirmed: editingSession?.playersConfirmed ?? false,
       workflowStep: editingSession?.workflowStep ?? "players",
@@ -945,41 +923,8 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     }
   }
 
-  async function updateMemberRole(userId: string, role: GroupRole): Promise<boolean> {
-    if (!activeGroup) return false;
-    const res = await apiJson<{ ok: boolean }>(`/api/groups/${activeGroup.id}/members`, {
-      method: "PATCH",
-      body: JSON.stringify({ action: "update_role", userId, role }),
-    });
-    if (!res.ok) return false;
-    await refreshWorkspace(activeGroup.id);
-    return true;
-  }
-
-  async function removeMember(userId: string): Promise<boolean> {
-    if (!activeGroup) return false;
-    const res = await apiJson<{ ok: boolean }>(`/api/groups/${activeGroup.id}/members`, {
-      method: "DELETE",
-      body: JSON.stringify({ userId }),
-    });
-    if (!res.ok) return false;
-    await refreshWorkspace(activeGroup.id);
-    return true;
-  }
-
-  async function regenerateInviteCode(): Promise<boolean> {
-    if (!activeGroup) return false;
-    const res = await apiJson<{ inviteCode: string }>(`/api/groups/${activeGroup.id}/members`, {
-      method: "PATCH",
-      body: JSON.stringify({ action: "regenerate_invite" }),
-    });
-    if (!res.ok) return false;
-    await refreshWorkspace(activeGroup.id);
-    return true;
-  }
-
   const workspaceLabel = isSupabaseMode && activeGroup
-    ? `${activeGroup.name} · ${activeGroup.role}`
+    ? activeGroup.name
     : "Organizer workspace";
 
   const avatarInitials = bootstrap.user?.email
@@ -1150,16 +1095,8 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
           {section === "settings" && (
             <SettingsPage
               activeGroup={activeGroup}
-              groups={bootstrap.groups}
-              members={bootstrap.data.members}
               mode={bootstrap.mode}
-              onNotify={showToast}
-              onOpenGroupSetup={() => setShowGroupSetup(true)}
-              onRegenerateInviteCode={regenerateInviteCode}
-              onRemoveMember={removeMember}
-              onSelectGroup={handleSelectGroup}
               onSignOut={handleSignOut}
-              onUpdateMemberRole={updateMemberRole}
               playerCount={players.length}
               user={bootstrap.user}
             />

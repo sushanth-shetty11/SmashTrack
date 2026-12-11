@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canDeleteSession, parseRupeesToPaise, sessionSchema, splitCourtCost } from "./finance";
+import { canDeleteSession, generateSummaryCode, parseRupeesToPaise, sessionSchema, splitCourtCost } from "./finance";
 
 test("splits ₹600 equally across six attending players", () => {
   const players = ["a", "b", "c", "d", "e", "f"];
@@ -86,4 +86,10 @@ test("only scheduled or cancelled sessions without match/payment history can be 
       createdAt: "2026-12-06T09:00:00.000Z",
     }],
   }, 0), false);
+});
+
+test("generates unambiguous 8-character uppercase summary codes", () => {
+  const code = generateSummaryCode();
+  assert.equal(code.length, 8);
+  assert.match(code, /^[A-Z0-9]{8}$/);
 });

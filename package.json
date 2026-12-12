@@ -11,8 +11,7 @@
     "db:push": "npx supabase db push --remote",
     "test:db": "supabase test db",
     "test:parity": "tsx --test src/lib/balance-parity.db.test.ts",
-    "db:types": "supabase gen types typescript --local > src/lib/supabase/database.types.ts",
-    "test:e2e": "playwright test"
+    "db:types": "supabase gen types typescript --local > src/lib/supabase/database.types.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
@@ -26,7 +25,6 @@
   },
   "devDependencies": {
     "@next/env": "16.5.0",
-    "@playwright/test": "^1.66.0",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",

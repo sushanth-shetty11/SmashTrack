@@ -44,7 +44,8 @@ export async function PATCH(
       amount_paise: pair.amountPaise,
     })),
     p_status: match.status,
-    p_winning_team: match.winningTeam,
+    p_winning_team: match.winningTeam as unknown as string,
+    p_game_scores: match.gameScores ?? [],
   });
 
   if (error) {

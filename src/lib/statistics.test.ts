@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calculatePlayerStatistics, calculateSessionMvp, getLeaderboards } from "./statistics";
+import { calculatePlayerStatistics, calculateSessionMvp, getHeadToHead, getLeaderboards, getRecentForm } from "./statistics";
 import type { BadmintonSession } from "./finance";
 import type { MatchRecord } from "./matches";
 
@@ -62,6 +62,11 @@ test("player totals keep court balance separate from betting net", () => {
   assert.equal(stats.bettingLostPaise, 0);
   assert.equal(stats.netBettingPaise, 5_000);
   assert.equal(stats.courtBalancePaise, 45_000);
+  assert.deepEqual(stats.playedWith, [{ playerId: ids.b, matches: 1, wins: 1, losses: 0 }]);
+  assert.deepEqual(stats.playedAgainst, [
+    { playerId: ids.c, matches: 1, wins: 1, losses: 0 },
+    { playerId: ids.d, matches: 1, wins: 1, losses: 0 },
+  ]);
 });
 
 test("win-rate leaderboard waits for the minimum match count", () => {
@@ -113,4 +118,25 @@ test("session MVP weights 50% win rate, 30% wins, and 20% consistency and exclud
   // Win rate 75 * 0.5 = 37.5; wins 3/3 * 30 = 30; consistency 4/4 * 20 = 20 -> 87.5.
   assert.equal(mvp.winners[0].mvpScore, 87.5);
   assert.equal(mvp.winners[0].matchesPlayed, 4);
+});
+test("head-to-head counts only matches where the two players are opponents", () => {
+  const matches = [makeMatch(1, "A"), makeMatch(2, "B"), makeMatch(3, "A")];
+  // a and c are always on opposite teams; a and b are partners.
+  const h2h = getHeadToHead(matches, ids.a, ids.c);
+  assert.equal(h2h.matches, 3);
+  assert.equal(h2h.winsA, 2);
+  assert.equal(h2h.winsB, 1);
+  assert.equal(h2h.netBettingAPaise, 5_000);
+  assert.deepEqual(h2h.lastFiveA, ["W", "L", "W"]);
+
+  const partners = getHeadToHead(matches, ids.a, ids.b);
+  assert.equal(partners.matches, 0);
+});
+
+test("recent form returns the last results oldest first", () => {
+  const matches = [1, 2, 3, 4, 5, 6].map((n) => makeMatch(n, n % 2 === 0 ? "B" : "A"));
+  // a is on team A: wins on odd numbers.
+  assert.deepEqual(getRecentForm(matches, ids.a), ["L", "W", "L", "W", "L"]);
+  assert.deepEqual(getRecentForm(matches, ids.a, 2), ["W", "L"]); // matches 5 and 6
+  assert.deepEqual(getRecentForm(matches, "unknown"), []);
 });

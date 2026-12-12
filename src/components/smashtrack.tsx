@@ -4,16 +4,17 @@ import {
   BadgeIndianRupee,
   CalendarDays,
   ChevronRight,
-  ClipboardList,
-  LayoutDashboard,
+  Trophy,
+  RefreshCw,
   Settings2,
   UsersRound,
-  WifiOff,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { AnimatePresence, MotionConfig, motion, useMotionValue, type Variants } from "motion/react";
+import { useMemo, useState, type FormEvent } from "react";
 import AuthScreen from "@/components/auth-screen";
-import DashboardPage from "@/components/dashboard-page";
+import EdgeSwipeBack from "@/components/edge-swipe-back";
+import PullToRefresh from "@/components/pull-to-refresh";
 import MatchesPage from "@/components/matches-page";
 import { DeletePlayerDialog, PlayerFormDialog } from "@/components/player-dialog";
 import PlayersPage from "@/components/players-page";
@@ -24,102 +25,93 @@ import SessionEditorModal, {
 } from "@/components/session-editor-modal";
 import SessionsPage from "@/components/sessions-page";
 import SettingsPage from "@/components/settings-page";
+import LeaderboardPage from "@/components/leaderboard-page";
 import SettlementPage from "@/components/settlement-page";
+import ThemeToggle from "@/components/theme-toggle";
 import ToastViewport from "@/components/toast-viewport";
 import { Brand, type Section } from "@/components/ui-primitives";
-import { useOnlineStatus } from "@/hooks/use-pwa-install";
+import { useAppRoute } from "@/hooks/use-app-route";
 import { useToast } from "@/hooks/use-toast";
+import { useWorkspaceActions } from "@/hooks/use-workspace-actions";
+import { useWorkspaceSync } from "@/hooks/use-workspace-sync";
 import {
-  canDeleteSession,
+  buildDefaultSessionName,
   generateSummaryCode,
   parseRupeesToPaise,
   sessionSchema,
-  sessionsSchema,
-  splitCourtCost,
+  shiftEndTimePreservingDuration,
   type BadmintonSession,
-  type SessionStatus,
 } from "@/lib/finance";
-import { matchSchema, matchesSchema, type MatchRecord } from "@/lib/matches";
-import { getPlayerInitials, playerFormSchema, type Player } from "@/lib/players";
 import {
-  bettingPaymentsSchema,
-  filterSettlementsAfterSessionDeletion,
-  getCourtPaidByPlayer,
-  getNetBettingSuggestions,
-} from "@/lib/settlement";
-import {
-  bettingPaymentsStore,
-  matchesStore,
-  playersStore,
-  sessionsStore,
-} from "@/lib/stores";
+  type AppRoute,
+  type SessionMatchRouteView,
+} from "@/lib/navigation";
+import { getPlayerInitials, type Player } from "@/lib/players";
+import { springs } from "@/lib/motion";
+import { parentRoute, routeFrameKey } from "@/lib/route-motion";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
-import type { WorkspaceBootstrap, WorkspaceData } from "@/lib/workspace-types";
+import type { WorkspaceBootstrap } from "@/lib/workspace-types";
 
-const primaryNavigation: { id: Exclude<Section, "settings">; label: string; icon: LucideIcon }[] = [
-  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { id: "players", label: "Players", icon: UsersRound },
+const primaryNavigation: { id: "sessions" | "players" | "leaderboard" | "settlement"; label: string; icon: LucideIcon }[] = [
   { id: "sessions", label: "Sessions", icon: CalendarDays },
-  { id: "matches", label: "Matches", icon: ClipboardList },
-  { id: "settlement", label: "Settlement", icon: BadgeIndianRupee },
+  { id: "players", label: "Players", icon: UsersRound },
+  { id: "leaderboard", label: "Ranks", icon: Trophy },
+  { id: "settlement", label: "Settle", icon: BadgeIndianRupee },
 ];
 
-async function apiJson<T>(url: string, init: RequestInit): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
-  try {
-    const response = await fetch(url, {
-      ...init,
-      headers: {
-        "Content-Type": "application/json",
-        ...(init.headers ?? {}),
-      },
-    });
-    const payload = (await response.json().catch(() => ({}))) as T & { error?: string };
-    if (!response.ok) {
-      return { ok: false, error: payload.error ?? "Request failed." };
-    }
-    return { ok: true, data: payload };
-  } catch {
-    return { ok: false, error: "Network error. Check your connection and try again." };
-  }
-}
+/** Pages slide in from the side they are "deeper" in, and fade when switching between unrelated screens. */
+const pageVariants: Variants = {
+  enter: (direction: number) => ({ opacity: 0, x: direction * 36, y: direction === 0 ? 10 : 0 }),
+  center: { opacity: 1, x: 0, y: 0, transition: { duration: 0.2, ease: [0.22, 1, 0.36, 1] } },
+  exit: (direction: number) => ({
+    opacity: 0,
+    x: direction * -24,
+    y: direction === 0 ? -6 : 0,
+    transition: { duration: 0.13, ease: "easeIn" },
+  }),
+};
 
-export default function SmashTrack({ initialBootstrap }: { initialBootstrap: WorkspaceBootstrap }) {
-  const [bootstrap, setBootstrap] = useState<WorkspaceBootstrap>(initialBootstrap);
-  const [pendingSyncCount, setPendingSyncCount] = useState(0);
-  const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const pendingCoalescedTasksRef = useRef(
-    new Map<string, () => Promise<{ ok: true } | { ok: false; error: string }>>(),
-  );
-  const isOnline = useOnlineStatus();
+export default function SmashTrack({
+  initialBootstrap,
+  initialRoute,
+}: {
+  initialBootstrap: WorkspaceBootstrap;
+  initialRoute?: AppRoute;
+}) {
   const { toasts, showToast, dismissToast } = useToast();
+  const {
+    bootstrap,
+    pendingSyncCount,
+    storageError,
+    patchWorkspaceData,
+    refreshWorkspace,
+    queueGroupSync,
+    dropQueuedByKey,
+    waitForQueueToDrain,
+  } = useWorkspaceSync(initialBootstrap, showToast);
 
-  const localPlayers = useSyncExternalStore(playersStore.subscribe, playersStore.getSnapshot, playersStore.getServerSnapshot);
-  const localSessions = useSyncExternalStore(sessionsStore.subscribe, sessionsStore.getSnapshot, sessionsStore.getServerSnapshot);
-  const localMatches = useSyncExternalStore(matchesStore.subscribe, matchesStore.getSnapshot, matchesStore.getServerSnapshot);
-  const localBettingPayments = useSyncExternalStore(
-    bettingPaymentsStore.subscribe,
-    bettingPaymentsStore.getSnapshot,
-    bettingPaymentsStore.getServerSnapshot,
-  );
-
-  const isSupabaseMode = bootstrap.mode === "supabase";
   const activeGroup = bootstrap.activeGroup;
-  const canManage = !isSupabaseMode || activeGroup?.role === "organizer" || activeGroup?.role === "recorder";
+  const canManage = activeGroup?.role === "organizer" || activeGroup?.role === "recorder";
 
-  const players = isSupabaseMode ? bootstrap.data.players : localPlayers;
-  const sessions = isSupabaseMode ? bootstrap.data.sessions : localSessions;
-  const matches = isSupabaseMode ? bootstrap.data.matches : localMatches;
-  const bettingPayments = isSupabaseMode ? bootstrap.data.bettingPayments : localBettingPayments;
+  const { players, sessions, matches, bettingPayments } = bootstrap.data;
 
-  const [section, setSection] = useState<Section>("dashboard");
+  const [search, setSearch] = useState("");
+  const { route, pageDirection, commitRoute } = useAppRoute(initialRoute, () => setSearch(""));
+  const swipeOffset = useMotionValue(0);
+  const backRoute = parentRoute(route);
+  const section = route.section === "dashboard" ? "sessions" : route.section;
+  const selectedSessionId = route.section === "sessions" ? route.sessionId : null;
+  // Session, match and player-log screens have their own Back bar, so the app header steps aside on phones.
+  const isDetailRoute = Boolean(selectedSessionId) || (route.section === "players" && Boolean(route.playerId));
+  const selectedMatchView = route.section === "sessions" ? route.matchView : null;
+  const selectedSessionPlayerId = route.section === "sessions" ? route.playerViewId : null;
+  const selectedGlobalPlayerId = route.section === "players" ? route.playerId : null;
   const [isPlayerDialogOpen, setIsPlayerDialogOpen] = useState(false);
   const [editingPlayerId, setEditingPlayerId] = useState<string | null>(null);
   const [playerPendingDeletion, setPlayerPendingDeletion] = useState<Player | null>(null);
   const [playerDeleteBlocker, setPlayerDeleteBlocker] = useState("");
   const [playerDeleteError, setPlayerDeleteError] = useState("");
   const [playerDialogDefaults, setPlayerDialogDefaults] = useState({ name: "", isActive: true });
-  const [storageError, setStorageError] = useState("");
-  const [search, setSearch] = useState("");
 
   const [sessionEditorOpen, setSessionEditorOpen] = useState(false);
   const [sessionEditorStep, setSessionEditorStep] = useState<"booker" | "details">("booker");
@@ -127,16 +119,38 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
   const [sessionEditorDraft, setSessionEditorDraft] = useState<SessionDraft | null>(null);
   const [sessionEditorError, setSessionEditorError] = useState("");
   const [sessionBookerName, setSessionBookerName] = useState("");
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (pendingSyncCount === 0) return;
-    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-    };
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [pendingSyncCount]);
+  const {
+    saveSession,
+    updateSessionStatus,
+    deleteSession,
+    deleteSessionSummary,
+    recordCourtPayment,
+    undoCourtPayment,
+    saveMatch,
+    deleteMatch,
+    startSessionMatch,
+    resolveSessionMatch,
+    endSession,
+    recordBettingPayment,
+    undoSettlement,
+    addInlinePlayer,
+  } = useWorkspaceActions({
+    canManage,
+    activeGroup,
+    players,
+    sessions,
+    matches,
+    bettingPayments,
+    patchWorkspaceData,
+    queueGroupSync,
+    dropQueuedByKey,
+    onSessionRemoved: (sessionId) => {
+      if (selectedSessionId === sessionId) {
+        commitRoute({ section: "sessions", sessionId: null, matchView: null, playerViewId: null }, "replace");
+      }
+    },
+  });
 
   const activePlayers = useMemo(() => players.filter((player) => player.isActive), [players]);
   const filteredPlayers = useMemo(() => {
@@ -148,88 +162,32 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
 
   const sectionLabel = section === "settings"
     ? "Settings"
-    : primaryNavigation.find((item) => item.id === section)?.label ?? "Dashboard";
-
-  function patchWorkspaceData(updater: (current: WorkspaceData) => WorkspaceData) {
-    setBootstrap((current) => ({
-      ...current,
-      data: updater(current.data),
-    }));
-  }
-
-  async function refreshWorkspace(targetGroupId?: string | null): Promise<{ ok: boolean; authenticated: boolean; error?: string }> {
-    const query = targetGroupId ? `?groupId=${encodeURIComponent(targetGroupId)}` : "";
-    try {
-      const response = await fetch(`/api/workspace${query}`, { cache: "no-store" });
-      if (!response.ok) {
-        const body = (await response.json().catch(() => ({}))) as { error?: string };
-        return { ok: false, authenticated: false, error: body.error ?? "Could not load workspace." };
-      }
-      const next = (await response.json()) as WorkspaceBootstrap;
-      setBootstrap(next);
-      return { ok: true, authenticated: Boolean(next.user) };
-    } catch {
-      return { ok: false, authenticated: false, error: "Network error while loading your workspace." };
-    }
-  }
-
-  /** Serialize background Supabase mutations in strict FIFO order while coalescing superseded patch updates. */
-  function queueGroupSync(
-    groupId: string,
-    task: () => Promise<{ ok: true } | { ok: false; error: string }>,
-    coalesceKey?: string,
-  ) {
-    if (coalesceKey) {
-      const alreadyQueued = pendingCoalescedTasksRef.current.has(coalesceKey);
-      pendingCoalescedTasksRef.current.set(coalesceKey, task);
-      if (alreadyQueued) {
-        return;
-      }
-    }
-
-    setPendingSyncCount((count) => count + 1);
-    syncQueueRef.current = syncQueueRef.current
-      .then(async () => {
-        const nextTask = coalesceKey
-          ? (() => {
-            const latest = pendingCoalescedTasksRef.current.get(coalesceKey);
-            pendingCoalescedTasksRef.current.delete(coalesceKey);
-            return latest ?? task;
-          })()
-          : task;
-        const result = await nextTask();
-        if (!result.ok) {
-          setStorageError(result.error);
-          showToast(result.error, "error");
-          await refreshWorkspace(groupId);
-        } else {
-          setStorageError("");
-        }
-      })
-      .catch(async () => {
-        if (coalesceKey) {
-          pendingCoalescedTasksRef.current.delete(coalesceKey);
-        }
-        setStorageError("Could not sync changes. Restoring latest group data.");
-        showToast("Sync error. Restoring group data.", "error");
-        await refreshWorkspace(groupId);
-      })
-      .finally(() => {
-        setPendingSyncCount((count) => Math.max(0, count - 1));
-      });
-  }
+    : section === "matches"
+      ? "Match History"
+      : primaryNavigation.find((item) => item.id === section)?.label ?? "Home";
 
   async function handleSignOut() {
-    if (!isSupabaseMode) return;
-    await syncQueueRef.current;
+    await waitForQueueToDrain();
     const supabase = createSupabaseBrowserClient(bootstrap.supabaseConfig);
     await supabase.auth.signOut();
-    setSelectedSessionId(null);
-    setSection("dashboard");
+    commitRoute({ section: "sessions", sessionId: null, matchView: null, playerViewId: null }, "replace");
     await refreshWorkspace(null);
   }
 
-  if (isSupabaseMode && !bootstrap.user) {
+  if (!bootstrap.supabaseConfig) {
+    return (
+      <main className="app-shell">
+        <div className="local-notice" role="alert">
+          <span>
+            <strong>Supabase is not configured.</strong> Set <code>NEXT_PUBLIC_SUPABASE_URL</code> and{" "}
+            <code>NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY</code> in <code>.env.local</code> (run <code>supabase start</code> for a local one), then restart.
+          </span>
+        </div>
+      </main>
+    );
+  }
+
+  if (!bootstrap.user) {
     return (
       <>
         <AuthScreen
@@ -256,72 +214,43 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
   }
 
   function savePlayer(draft: { name: string; isActive: boolean }): boolean {
-    if (isSupabaseMode && activeGroup) {
-      const groupId = activeGroup.id;
-      const targetPlayerId = editingPlayerId;
-      if (targetPlayerId) {
-        patchWorkspaceData((data) => ({
-          ...data,
-          players: data.players.map((player) => player.id === targetPlayerId
-            ? { ...player, name: draft.name, isActive: draft.isActive }
-            : player),
-        }));
-        queueGroupSync(
-          groupId,
-          () => apiJson(`/api/players/${targetPlayerId}`, {
-            method: "PATCH",
-            body: JSON.stringify({
-              groupId,
-              name: draft.name,
-              isActive: draft.isActive,
-            }),
-          }),
-          `player:${targetPlayerId}`,
-        );
-        showToast(`Updated ${draft.name}.`);
-      } else {
-        const newPlayer: Player = {
-          id: crypto.randomUUID(),
-          name: draft.name,
-          isActive: true,
-          createdAt: new Date().toISOString(),
-        };
-        patchWorkspaceData((data) => ({
-          ...data,
-          players: [...data.players, newPlayer],
-        }));
-        queueGroupSync(groupId, () => apiJson("/api/players", {
-          method: "POST",
-          body: JSON.stringify({
-            id: newPlayer.id,
-            groupId,
-            name: newPlayer.name,
-          }),
-        }));
-        showToast(`Added ${newPlayer.name}.`);
-      }
-      setIsPlayerDialogOpen(false);
-      return true;
-    }
-
-    try {
-      if (editingPlayerId) {
-        playersStore.update((current) => current.map((player) => player.id === editingPlayerId
+    if (!activeGroup) return false;
+    const groupId = activeGroup.id;
+    const targetPlayerId = editingPlayerId;
+    if (targetPlayerId) {
+      patchWorkspaceData((data) => ({
+        ...data,
+        players: data.players.map((player) => player.id === targetPlayerId
           ? { ...player, name: draft.name, isActive: draft.isActive }
-          : player));
-        showToast(`Updated ${draft.name}.`);
-      } else {
-        playersStore.update((current) => [...current, {
-          id: crypto.randomUUID(),
-          name: draft.name,
-          isActive: true,
-          createdAt: new Date().toISOString(),
-        }]);
-        showToast(`Added ${draft.name}.`);
-      }
-      setStorageError("");
-    } catch {
-      return false;
+          : player),
+      }));
+      queueGroupSync(
+        groupId,
+        { url: `/api/players/${targetPlayerId}`, method: "PATCH", body: {
+            groupId,
+            name: draft.name,
+            isActive: draft.isActive,
+          } },
+        `player:${targetPlayerId}`,
+      );
+      showToast(`Updated ${draft.name}.`);
+    } else {
+      const newPlayer: Player = {
+        id: crypto.randomUUID(),
+        name: draft.name,
+        isActive: true,
+        createdAt: new Date().toISOString(),
+      };
+      patchWorkspaceData((data) => ({
+        ...data,
+        players: [...data.players, newPlayer],
+      }));
+      queueGroupSync(groupId, { url: "/api/players", method: "POST", body: {
+          id: newPlayer.id,
+          groupId,
+          name: newPlayer.name,
+        } });
+      showToast(`Added ${newPlayer.name}.`);
     }
     setIsPlayerDialogOpen(false);
     return true;
@@ -364,88 +293,63 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     if (!playerPendingDeletion || playerDeleteBlocker) return;
     const targetPlayer = playerPendingDeletion;
 
-    if (isSupabaseMode && activeGroup) {
-      const groupId = activeGroup.id;
-      const hasHistory = sessions.some((session) =>
-        session.status !== "scheduled" && session.playerIds.includes(targetPlayer.id))
-        || matches.some((match) => [...match.teamAPlayerIds, ...match.teamBPlayerIds].includes(targetPlayer.id));
+    if (!activeGroup) return;
+    const groupId = activeGroup.id;
+    const hasHistory = sessions.some((session) =>
+      session.status !== "scheduled" && session.playerIds.includes(targetPlayer.id))
+      || matches.some((match) => [...match.teamAPlayerIds, ...match.teamBPlayerIds].includes(targetPlayer.id));
 
-      patchWorkspaceData((data) => ({
-        ...data,
-        sessions: data.sessions.map((session) => {
-          if (session.status !== "scheduled" || session.bookedByPlayerId === targetPlayer.id
-            || !session.playerIds.includes(targetPlayer.id)) return session;
-          return {
-            ...session,
-            playerIds: session.playerIds.filter((playerId) => playerId !== targetPlayer.id),
-            playersConfirmed: false,
-            workflowStep: "players" as const,
-            draftTeamAPlayerIds: [],
-            draftTeamBPlayerIds: [],
-            draftBettingPairs: [],
-          };
-        }),
-        players: hasHistory
-          ? data.players.map((player) => player.id === targetPlayer.id ? { ...player, isActive: false } : player)
-          : data.players.filter((player) => player.id !== targetPlayer.id),
-      }));
-
-      queueGroupSync(groupId, () => apiJson(`/api/players/${targetPlayer.id}`, {
-        method: "DELETE",
-        body: JSON.stringify({ groupId }),
-      }));
-      clearDeletePlayerDialog();
-      showToast(hasHistory ? `Archived ${targetPlayer.name}.` : `Removed ${targetPlayer.name}.`, "info");
-      return;
-    }
-
-    const nextSessions = sessionsSchema.safeParse(sessions.map((session) => {
-      if (session.status !== "scheduled" || session.bookedByPlayerId === targetPlayer.id
-        || !session.playerIds.includes(targetPlayer.id)) return session;
-      return {
-        ...session,
-        playerIds: session.playerIds.filter((playerId) => playerId !== targetPlayer.id),
-        playersConfirmed: false,
-        workflowStep: "players" as const,
-        draftTeamAPlayerIds: [],
-        draftTeamBPlayerIds: [],
-        draftBettingPairs: [],
-      };
+    patchWorkspaceData((data) => ({
+      ...data,
+      sessions: data.sessions.map((session) => {
+        if (session.status !== "scheduled" || session.bookedByPlayerId === targetPlayer.id
+          || !session.playerIds.includes(targetPlayer.id)) return session;
+        return {
+          ...session,
+          playerIds: session.playerIds.filter((playerId) => playerId !== targetPlayer.id),
+          playersConfirmed: false,
+          workflowStep: "players" as const,
+          draftTeamAPlayerIds: [],
+          draftTeamBPlayerIds: [],
+          draftBettingPairs: [],
+        };
+      }),
+      players: hasHistory
+        ? data.players.map((player) => player.id === targetPlayer.id ? { ...player, isActive: false } : player)
+        : data.players.filter((player) => player.id !== targetPlayer.id),
     }));
-    if (!nextSessions.success) {
-      setPlayerDeleteError("Could not update upcoming sessions. Try again.");
-      return;
-    }
 
-    try {
-      sessionsStore.update(() => nextSessions.data);
-      playersStore.update((current) => current.filter((player) => player.id !== targetPlayer.id));
-      setStorageError("");
-      clearDeletePlayerDialog();
-      showToast(`Removed ${targetPlayer.name}.`, "info");
-    } catch {
-      try {
-        sessionsStore.update(() => sessions);
-        playersStore.update(() => players);
-      } catch {
-        setPlayerDeleteError("Could not delete this player or restore the saved data. Check browser storage and refresh.");
-        setStorageError("Check browser storage and refresh.");
-        return;
-      }
-      setPlayerDeleteError("Could not delete this player. Check available browser storage and try again.");
-      setStorageError("Check available browser storage and try again.");
-    }
+    queueGroupSync(groupId, { url: `/api/players/${targetPlayer.id}`, method: "DELETE", body: { groupId } });
+    clearDeletePlayerDialog();
+    showToast(hasHistory ? `Archived ${targetPlayer.name}.` : `Removed ${targetPlayer.name}.`, "info");
+    return;
   }
 
   function navigate(nextSection: Section) {
-    setSection(nextSection);
-    setSearch("");
-    setSelectedSessionId(null);
+    if (nextSection === "sessions" || nextSection === "dashboard") {
+      commitRoute({ section: "sessions", sessionId: null, matchView: null, playerViewId: null });
+      return;
+    }
+    if (nextSection === "players") {
+      commitRoute({ section: "players", playerId: null });
+      return;
+    }
+    commitRoute({ section: nextSection });
   }
 
-  function openSession(sessionId: string) {
-    setSelectedSessionId(sessionId);
-    setSection("sessions");
+  function setSessionMatchView(view: SessionMatchRouteView, historyMode: "push" | "replace" = "push") {
+    if (!selectedSessionId) return;
+    commitRoute(
+      { section: "sessions", sessionId: selectedSessionId, matchView: view, playerViewId: null },
+      historyMode,
+    );
+  }
+
+  function setSessionPlayerView(playerId: string | null) {
+    if (!selectedSessionId) return;
+    commitRoute(
+      { section: "sessions", sessionId: selectedSessionId, matchView: null, playerViewId: playerId },
+    );
   }
 
   function openSessionCreate() {
@@ -475,7 +379,17 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
   }
 
   function updateSessionDraft<Key extends keyof SessionDraft>(key: Key, value: SessionDraft[Key]) {
-    setSessionEditorDraft((current) => current ? { ...current, [key]: value } : current);
+    setSessionEditorDraft((current) => {
+      if (!current) return current;
+      if (key === "startTime" && typeof value === "string") {
+        return {
+          ...current,
+          startTime: value,
+          endTime: shiftEndTimePreservingDuration(current.startTime, current.endTime, value),
+        };
+      }
+      return { ...current, [key]: value };
+    });
   }
 
   function selectSessionBookerId(bookedByPlayerId: string) {
@@ -489,74 +403,21 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
   }
 
   function pickExistingBooker(player: Player) {
-    setSessionEditorDraft(createSessionDraft(player.id));
+    setSessionEditorDraft(createSessionDraft(player.id, activePlayers.map((item) => item.id)));
     setSessionEditorStep("details");
     setSessionEditorError("");
   }
 
   function continueWithSessionBooker(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const result = playerFormSchema.safeParse({ name: sessionBookerName });
-    if (!result.success) {
-      setSessionEditorError(result.error.issues[0]?.message ?? "Enter the court booker’s name.");
+    const res = addInlinePlayer(sessionBookerName);
+    if (!res.ok) {
+      setSessionEditorError(res.error);
       return;
     }
-
-    const normalizedName = result.data.name.toLocaleLowerCase();
-    const existingPlayer = players.find((player) =>
-      player.name.trim().toLocaleLowerCase() === normalizedName);
-
-    const booker: Player = existingPlayer
-      ? { ...existingPlayer, isActive: true }
-      : {
-        id: crypto.randomUUID(),
-        name: result.data.name,
-        isActive: true,
-        createdAt: new Date().toISOString(),
-      };
-
-    if (isSupabaseMode && activeGroup) {
-      const groupId = activeGroup.id;
-      if (existingPlayer && !existingPlayer.isActive) {
-        patchWorkspaceData((data) => ({
-          ...data,
-          players: data.players.map((player) => player.id === existingPlayer.id ? booker : player),
-        }));
-        queueGroupSync(groupId, () => apiJson(`/api/players/${existingPlayer.id}`, {
-          method: "PATCH",
-          body: JSON.stringify({ groupId, isActive: true }),
-        }));
-      } else if (!existingPlayer) {
-        patchWorkspaceData((data) => ({
-          ...data,
-          players: [...data.players, booker],
-        }));
-        queueGroupSync(groupId, () => apiJson("/api/players", {
-          method: "POST",
-          body: JSON.stringify({
-            id: booker.id,
-            groupId,
-            name: booker.name,
-          }),
-        }));
-      }
-    } else {
-      try {
-        if (existingPlayer && !existingPlayer.isActive) {
-          playersStore.update((current) => current.map((player) =>
-            player.id === existingPlayer.id ? booker : player));
-        } else if (!existingPlayer) {
-          playersStore.update((current) => [...current, booker]);
-        }
-        setStorageError("");
-      } catch {
-        setSessionEditorError("Could not save the court booker. Check browser storage and try again.");
-        setStorageError("Check browser storage and try again.");
-        return;
-      }
-    }
-
-    setSessionEditorDraft(createSessionDraft(booker.id));
+    const booker = res.player;
+    const defaultIds = [...activePlayers.map((item) => item.id), booker.id];
+    setSessionEditorDraft(createSessionDraft(booker.id, defaultIds));
     setSessionEditorStep("details");
     setSessionEditorError("");
   }
@@ -590,7 +451,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
 
     const nextSession: BadmintonSession = {
       id: editingSession?.id ?? crypto.randomUUID(),
-      name: draft.name.trim() || "Badminton session",
+      name: draft.name.trim() || buildDefaultSessionName(draft.sessionDate, draft.startTime),
       sessionDate: draft.sessionDate,
       startTime: draft.startTime,
       endTime: draft.endTime,
@@ -600,8 +461,9 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
       status: editingSession?.status ?? "scheduled",
       summaryCode: editingSession?.summaryCode ?? generateSummaryCode(),
       playerIds: draft.playerIds,
-      playersConfirmed: editingSession?.playersConfirmed ?? false,
-      workflowStep: editingSession?.workflowStep ?? "players",
+      playersConfirmed: editingSession?.playersConfirmed ?? draft.playerIds.length >= 2,
+      workflowStep: editingSession?.workflowStep ?? (draft.playerIds.length >= 2 ? "teams" : "players"),
+      lastMatchFormat: editingSession?.lastMatchFormat ?? "2v2",
       draftTeamAPlayerIds: editingSession?.draftTeamAPlayerIds ?? [],
       draftTeamBPlayerIds: editingSession?.draftTeamBPlayerIds ?? [],
       draftBettingPairs: editingSession?.draftBettingPairs ?? [],
@@ -621,384 +483,25 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
     }
 
     closeSessionEditor();
-    setSelectedSessionId(parsedSession.data.id);
-    setSection("sessions");
+    commitRoute({ section: "sessions", sessionId: parsedSession.data.id, matchView: null, playerViewId: null });
     showToast(editingSession ? `Updated “${parsedSession.data.name}”.` : `Created “${parsedSession.data.name}”.`);
   }
 
-  function saveSession(session: BadmintonSession): boolean {
-    if (!canManage) return false;
-    const isExisting = sessions.some((current) => current.id === session.id);
-
-    if (isSupabaseMode && activeGroup) {
-      const singleResult = sessionSchema.safeParse(session);
-      if (!singleResult.success) return false;
-      const groupId = activeGroup.id;
-      patchWorkspaceData((data) => ({
-        ...data,
-        sessions: data.sessions.some((current) => current.id === singleResult.data.id)
-          ? data.sessions.map((current) => current.id === singleResult.data.id ? singleResult.data : current)
-          : [...data.sessions, singleResult.data],
-      }));
-      queueGroupSync(
-        groupId,
-        () => isExisting
-          ? apiJson(`/api/sessions/${singleResult.data.id}`, {
-            method: "PATCH",
-            body: JSON.stringify({ groupId, session: singleResult.data }),
-          })
-          : apiJson("/api/sessions", {
-            method: "POST",
-            body: JSON.stringify({ groupId, session: singleResult.data }),
-          }),
-        isExisting ? `session:${singleResult.data.id}` : undefined,
-      );
-      return true;
-    }
-
-    const result = sessionsSchema.safeParse(
-      isExisting
-        ? sessions.map((current) => current.id === session.id ? session : current)
-        : [...sessions, session],
-    );
-    if (!result.success) return false;
-
-    try {
-      sessionsStore.update(() => result.data);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  function updateSessionStatus(sessionId: string, status: SessionStatus): boolean {
-    const target = sessions.find((session) => session.id === sessionId);
-    if (!target) return false;
-    return saveSession({ ...target, status });
-  }
-
-  function deleteSession(sessionId: string): boolean {
-    if (!canManage) return false;
-    const session = sessions.find((item) => item.id === sessionId);
-    const matchCount = matches.filter((match) => match.sessionId === sessionId).length;
-    if (!session || !canDeleteSession(session, matchCount)) return false;
-
-    if (isSupabaseMode && activeGroup) {
-      const groupId = activeGroup.id;
-      patchWorkspaceData((data) => ({
-        ...data,
-        sessions: data.sessions.filter((item) => item.id !== sessionId),
-      }));
-      queueGroupSync(groupId, () => apiJson(`/api/sessions/${sessionId}`, {
-        method: "DELETE",
-        body: JSON.stringify({ groupId }),
-      }));
-      return true;
-    }
-
-    try {
-      sessionsStore.update((current) => current.filter((item) => item.id !== sessionId));
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  function deleteSessionSummary(sessionId: string): boolean {
-    if (!canManage) return false;
-    const session = sessions.find((item) => item.id === sessionId);
-    if (!session) return false;
-
-    const deletedSessionMatches = matches.filter((match) => match.sessionId === sessionId);
-    const remainingMatches = matches.filter((match) => match.sessionId !== sessionId);
-    const { remainingPayments } = filterSettlementsAfterSessionDeletion(
-      remainingMatches,
-      bettingPayments,
-      session,
-      deletedSessionMatches,
-    );
-
-    if (isSupabaseMode && activeGroup) {
-      const groupId = activeGroup.id;
-      patchWorkspaceData((data) => ({
-        ...data,
-        sessions: data.sessions.filter((item) => item.id !== sessionId),
-        matches: data.matches.filter((match) => match.sessionId !== sessionId),
-        bettingPayments: remainingPayments,
-      }));
-      if (selectedSessionId === sessionId) {
-        setSelectedSessionId(null);
-      }
-      queueGroupSync(groupId, () => apiJson(`/api/sessions/${sessionId}`, {
-        method: "DELETE",
-        body: JSON.stringify({ groupId, deleteSummary: true }),
-      }));
-      return true;
-    }
-
-    try {
-      matchesStore.update(() => remainingMatches);
-      bettingPaymentsStore.update(() => remainingPayments);
-      sessionsStore.update((current) => current.filter((item) => item.id !== sessionId));
-      if (selectedSessionId === sessionId) {
-        setSelectedSessionId(null);
-      }
-      return true;
-    } catch {
-      try {
-        matchesStore.update(() => matches);
-        bettingPaymentsStore.update(() => bettingPayments);
-        sessionsStore.update(() => sessions);
-      } catch {
-        return false;
-      }
-      return false;
-    }
-  }
-
-  function recordCourtPayment(sessionId: string, fromPlayerId: string, amountPaise: number): boolean {
-    if (!canManage) return false;
-    const session = sessions.find((current) => current.id === sessionId);
-    if (!session || session.status === "cancelled" || fromPlayerId === session.bookedByPlayerId) return false;
-    if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) return false;
-    const shares = splitCourtCost(session.courtCostPaise, session.playerIds);
-    const alreadyPaid = getCourtPaidByPlayer(session, fromPlayerId);
-    if (alreadyPaid + amountPaise > (shares[fromPlayerId] ?? 0)) return false;
-
-    const payment = {
-      id: crypto.randomUUID(),
-      fromPlayerId,
-      toPlayerId: session.bookedByPlayerId,
-      amountPaise,
-      createdAt: new Date().toISOString(),
-    };
-
-    if (isSupabaseMode && activeGroup) {
-      const groupId = activeGroup.id;
-      patchWorkspaceData((data) => ({
-        ...data,
-        sessions: data.sessions.map((item) => item.id === sessionId
-          ? { ...item, courtPayments: [...item.courtPayments, payment] }
-          : item),
-      }));
-      queueGroupSync(groupId, () => apiJson(`/api/sessions/${sessionId}/court-payments`, {
-        method: "POST",
-        body: JSON.stringify({ id: payment.id, groupId, fromPlayerId, amountPaise }),
-      }));
-      return true;
-    }
-
-    try {
-      sessionsStore.update((current) => current.map((item) => item.id === sessionId
-        ? { ...item, courtPayments: [...item.courtPayments, payment] }
-        : item));
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  function saveMatch(match: MatchRecord): boolean {
-    if (!canManage) return false;
-
-    if (isSupabaseMode && activeGroup) {
-      const singleResult = matchSchema.safeParse(match);
-      if (!singleResult.success) return false;
-      const groupId = activeGroup.id;
-      patchWorkspaceData((data) => ({
-        ...data,
-        matches: data.matches.some((current) => current.id === singleResult.data.id)
-          ? data.matches.map((current) => current.id === singleResult.data.id ? singleResult.data : current)
-          : [...data.matches, singleResult.data],
-      }));
-      queueGroupSync(groupId, () => apiJson(`/api/matches/${singleResult.data.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ groupId, match: singleResult.data }),
-      }));
-      return true;
-    }
-
-    const next = matches.some((current) => current.id === match.id)
-      ? matches.map((current) => current.id === match.id ? match : current)
-      : [...matches, match];
-    const result = matchesSchema.safeParse(next);
-    if (!result.success) return false;
-
-    try {
-      matchesStore.update(() => result.data);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  function deleteMatch(matchId: string): boolean {
-    if (!canManage) return false;
-
-    if (isSupabaseMode && activeGroup) {
-      const groupId = activeGroup.id;
-      patchWorkspaceData((data) => ({
-        ...data,
-        matches: data.matches.filter((match) => match.id !== matchId),
-      }));
-      queueGroupSync(groupId, () => apiJson(`/api/matches/${matchId}`, {
-        method: "DELETE",
-        body: JSON.stringify({ groupId }),
-      }));
-      return true;
-    }
-
-    try {
-      matchesStore.update((current) => current.filter((match) => match.id !== matchId));
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  function persistLocalSessionMatch(
-    sessionId: string,
-    match: MatchRecord,
-    resultStatus: SessionStatus,
-    workflowStep: BadmintonSession["workflowStep"],
-  ) {
-    const currentSession = sessions.find((session) => session.id === sessionId);
-    if (!currentSession || match.sessionId !== sessionId || !currentSession.playersConfirmed) return false;
-    const nextMatches = matches.some((item) => item.id === match.id)
-      ? matches.map((item) => item.id === match.id ? match : item)
-      : [...matches, match];
-    const matchResult = matchesSchema.safeParse(nextMatches);
-    const nextSessions = sessions.map((session) => session.id === sessionId
-      ? { ...session, status: resultStatus, workflowStep }
-      : session);
-    const sessionResult = sessionsSchema.safeParse(nextSessions);
-    if (!matchResult.success || !sessionResult.success) return false;
-
-    try {
-      matchesStore.update(() => matchResult.data);
-      sessionsStore.update(() => sessionResult.data);
-      return true;
-    } catch {
-      try {
-        matchesStore.update(() => matches);
-        sessionsStore.update(() => sessions);
-      } catch {
-        return false;
-      }
-      return false;
-    }
-  }
-
-  function startSessionMatch(sessionId: string, match: MatchRecord): boolean {
-    if (!canManage) return false;
-    const session = sessions.find((item) => item.id === sessionId);
-    if (!session || session.status === "completed" || session.status === "cancelled") return false;
-    if (match.status !== "in_progress" || match.winningTeam !== null) return false;
-    if (matches.some((item) => item.sessionId === sessionId && item.status === "in_progress")) return false;
-    if (matches.some((item) => item.sessionId === sessionId && item.matchNumber === match.matchNumber)) return false;
-    const matchPlayers = [...match.teamAPlayerIds, ...match.teamBPlayerIds];
-    if (matchPlayers.some((playerId) => !session.playerIds.includes(playerId))) return false;
-
-    if (isSupabaseMode && activeGroup) {
-      const groupId = activeGroup.id;
-      patchWorkspaceData((data) => ({
-        ...data,
-        matches: [...data.matches, match],
-        sessions: data.sessions.map((item) => item.id === sessionId
-          ? { ...item, status: "active", workflowStep: "result" }
-          : item),
-      }));
-      queueGroupSync(groupId, () => apiJson("/api/matches", {
-        method: "POST",
-        body: JSON.stringify({ groupId, match }),
-      }));
-      return true;
-    }
-
-    return persistLocalSessionMatch(sessionId, match, "active", "result");
-  }
-
-  function resolveSessionMatch(sessionId: string, match: MatchRecord): boolean {
-    if (!canManage) return false;
-    const existing = matches.find((item) => item.id === match.id && item.sessionId === sessionId);
-    if (!existing || existing.status !== "in_progress" || (match.status !== "completed" && match.status !== "abandoned")) return false;
-
-    if (isSupabaseMode && activeGroup) {
-      const groupId = activeGroup.id;
-      patchWorkspaceData((data) => ({
-        ...data,
-        matches: data.matches.map((item) => item.id === match.id ? match : item),
-        sessions: data.sessions.map((item) => item.id === sessionId
-          ? { ...item, status: "active", workflowStep: "next_match" }
-          : item),
-      }));
-      queueGroupSync(groupId, () => apiJson(`/api/matches/${match.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ groupId, match }),
-      }));
-      return true;
-    }
-
-    return persistLocalSessionMatch(sessionId, match, "active", "next_match");
-  }
-
-  function endSession(sessionId: string): boolean {
-    if (!canManage) return false;
-    if (matches.some((match) => match.sessionId === sessionId && match.status === "in_progress")) return false;
-    const session = sessions.find((item) => item.id === sessionId);
-    if (!session) return false;
-    return saveSession({ ...session, status: "completed", workflowStep: "summary" });
-  }
-
-  function recordBettingPayment(fromPlayerId: string, toPlayerId: string, amountPaise: number): boolean {
-    if (!canManage) return false;
-    const suggested = getNetBettingSuggestions(matches, bettingPayments)
-      .find((payment) => payment.fromPlayerId === fromPlayerId && payment.toPlayerId === toPlayerId);
-    if (!suggested || !Number.isSafeInteger(amountPaise) || amountPaise <= 0 || amountPaise > suggested.amountPaise) return false;
-
-    const payment = {
-      id: crypto.randomUUID(),
-      fromPlayerId,
-      toPlayerId,
-      amountPaise,
-      createdAt: new Date().toISOString(),
-    };
-
-    if (isSupabaseMode && activeGroup) {
-      const groupId = activeGroup.id;
-      patchWorkspaceData((data) => ({
-        ...data,
-        bettingPayments: [...data.bettingPayments, payment],
-      }));
-      queueGroupSync(groupId, () => apiJson("/api/settlements", {
-        method: "POST",
-        body: JSON.stringify({ id: payment.id, groupId, fromPlayerId, toPlayerId, amountPaise }),
-      }));
-      return true;
-    }
-
-    const result = bettingPaymentsSchema.safeParse([...bettingPayments, payment]);
-    if (!result.success) return false;
-    try {
-      bettingPaymentsStore.update(() => result.data);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  const workspaceLabel = isSupabaseMode && activeGroup
+  const workspaceLabel = activeGroup
     ? activeGroup.name
     : "Organizer workspace";
 
   const avatarInitials = bootstrap.user?.email
     ? getPlayerInitials(bootstrap.user.email.split("@")[0].replace(/[._-]+/g, " ")) || "ST"
     : "ST";
+  const isInsideSession = (section === "sessions" && sessions.some((item) => item.id === selectedSessionId))
+    || (section === "players" && selectedGlobalPlayerId !== null && players.some((p) => p.id === selectedGlobalPlayerId));
 
   return (
-    <div className="app-frame">
+    <MotionConfig reducedMotion="user">
+    <div className={`app-frame${isInsideSession ? " is-session-focused" : ""}`}>
       <aside className="sidebar" aria-label="Main navigation">
-        <Brand onClick={() => navigate("dashboard")} />
+        <Brand onClick={() => navigate("sessions")} />
         <nav className="nav-group">
           <p className="nav-caption">Scorebook</p>
           {primaryNavigation.map(({ id, label, icon: Icon }) => (
@@ -1024,20 +527,21 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
             <Settings2 size={17} strokeWidth={1.9} />
             <span>Settings</span>
           </button>
-          <div className={`local-chip${isSupabaseMode ? " is-connected" : ""}`}>
+          <div className="local-chip is-connected">
             <span />
-            {pendingSyncCount > 0 ? "Saving…" : isSupabaseMode ? activeGroup?.name ?? "Supabase synced" : "Local development mode"}
+            {pendingSyncCount > 0 ? "Saving…" : activeGroup?.name ?? "Synced"}
           </div>
         </div>
       </aside>
 
       <div className="workspace">
-        <header className="mobile-header">
-          <Brand onClick={() => navigate("dashboard")} />
+        <header className={`mobile-header${isDetailRoute ? " is-detail" : ""}`}>
+          <Brand onClick={() => navigate("sessions")} />
           <div className="mobile-header-actions">
-            <span className={`mobile-local${isSupabaseMode ? " is-connected" : ""}`}>
-              {pendingSyncCount > 0 ? "Saving…" : isSupabaseMode ? activeGroup?.role ?? "Synced" : "Local"}
-            </span>
+            {pendingSyncCount > 0 && (
+              <span className="mobile-local is-connected">Saving…</span>
+            )}
+            <ThemeToggle className="mobile-settings" />
             <button
               aria-current={section === "settings" ? "page" : undefined}
               aria-label="Settings"
@@ -1052,50 +556,53 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
         </header>
         <header className="topbar">
           <div className="crumbs">
-            <button className="crumb-home" onClick={() => navigate("dashboard")} type="button">SmashTrack</button>
+            <button className="crumb-home" onClick={() => navigate("sessions")} type="button">SmashTrack</button>
             <ChevronRight size={13} />
             <strong>{sectionLabel}</strong>
           </div>
           <div className="topbar-actions">
             <span className="date-label">{pendingSyncCount > 0 ? "Saving changes…" : workspaceLabel}</span>
+            <ThemeToggle />
             <span className="avatar-small" aria-label={bootstrap.user?.email ?? "Organizer"}>{avatarInitials}</span>
           </div>
         </header>
 
         <main className="page-content">
-          {!isOnline && (
-            <div className="offline-banner" role="status">
-              <WifiOff size={16} />
-              <span>You’re offline. Reconnect to sync changes with your group.</span>
+          {storageError && (
+            <div className="server-error-banner" role="alert">
+              <span>{storageError}</span>
+              <button
+                className="retry-sync-btn"
+                onClick={() => void refreshWorkspace(activeGroup?.id)}
+                type="button"
+              >
+                <RefreshCw size={12} />Retry
+              </button>
             </div>
           )}
-          {storageError && isSupabaseMode && (
-            <p className="form-error" role="alert">{storageError}</p>
-          )}
-          {section === "dashboard" && (
-            <DashboardPage
-              activePlayerCount={activePlayers.length}
-              canManage={canManage}
-              onCreateSession={openSessionCreate}
-              onNavigate={navigate}
-              onOpenSession={openSession}
-              bettingPayments={bettingPayments}
-              matches={matches}
-              players={players}
-              sessions={sessions}
-            />
-          )}
+          <motion.div style={{ x: swipeOffset }}>
+          <AnimatePresence custom={pageDirection} mode="wait">
+            <motion.div
+              animate="center"
+              className="route-motion-frame"
+              custom={pageDirection}
+              exit="exit"
+              initial="enter"
+              key={routeFrameKey(route)}
+              variants={pageVariants}
+            >
           {section === "players" && (
             <PlayersPage
               activePlayerCount={activePlayers.length}
               canManage={canManage}
               filteredPlayers={filteredPlayers}
               matches={matches}
-              mode={bootstrap.mode}
               players={players}
+              selectedPlayerId={selectedGlobalPlayerId}
               onAddPlayer={openAddPlayer}
               onEditPlayer={openEditPlayer}
               onRequestDeletePlayer={requestDeletePlayer}
+              onSelectPlayer={(playerId) => commitRoute({ section: "players", playerId })}
               onGoToSessions={() => navigate("sessions")}
               storageError={storageError}
               bettingPayments={bettingPayments}
@@ -1107,23 +614,34 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
           {section === "sessions" && (
             <SessionsPage
               activePlayers={activePlayers}
+              bettingPayments={bettingPayments}
               canManage={canManage}
+              matchView={selectedMatchView}
               matches={matches}
-              mode={bootstrap.mode}
+              onAddInlinePlayer={addInlinePlayer}
               onAddPlayer={openAddPlayer}
+              onChangeMatchView={setSessionMatchView}
+              onChangePlayerView={setSessionPlayerView}
               onCreateSession={openSessionCreate}
+              onDeleteMatch={deleteMatch}
               onEditPlayer={openEditPlayer}
               onEditSession={openSessionEdit}
-              onSelectSession={setSelectedSessionId}
+              onOpenMatch={(sessionId, matchId) => commitRoute({ section: "sessions", sessionId, matchView: { mode: "match", matchId }, playerViewId: null })}
+              onSelectSession={(id) => commitRoute({ section: "sessions", sessionId: id, matchView: null, playerViewId: null })}
+              playerViewId={selectedSessionPlayerId}
               onRequestDeletePlayer={requestDeletePlayer}
               onEndSession={endSession}
               onDeleteSession={deleteSession}
               onDeleteSummary={deleteSessionSummary}
               onNotify={showToast}
               onRecordCourtPayment={recordCourtPayment}
+              onRecordSettlement={recordBettingPayment}
               onResolveMatch={resolveSessionMatch}
               onSaveSession={saveSession}
               onStartMatch={startSessionMatch}
+              onUndoCourtPayment={undoCourtPayment}
+              onUndoSettlement={undoSettlement}
+              onUpdateMatch={saveMatch}
               onUpdateStatus={updateSessionStatus}
               players={players}
               selectedSessionId={selectedSessionId}
@@ -1134,11 +652,19 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
             <MatchesPage
               canManage={canManage}
               matches={matches}
-              mode={bootstrap.mode}
               onDeleteMatch={deleteMatch}
               onGoToSessions={() => navigate("sessions")}
               onNotify={showToast}
               onUpdateMatch={saveMatch}
+              players={players}
+              sessions={sessions}
+            />
+          )}
+          {section === "leaderboard" && (
+            <LeaderboardPage
+              matches={matches}
+              onGoToSessions={() => navigate("sessions")}
+              onSelectPlayer={(playerId) => commitRoute({ section: "players", playerId })}
               players={players}
               sessions={sessions}
             />
@@ -1148,11 +674,12 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
               bettingPayments={bettingPayments}
               canManage={canManage}
               matches={matches}
-              mode={bootstrap.mode}
               onGoToSessions={() => navigate("sessions")}
               onNotify={showToast}
               onRecordBettingPayment={recordBettingPayment}
               onRecordCourtPayment={recordCourtPayment}
+              onUndoCourtPayment={undoCourtPayment}
+              onUndoSettlement={undoSettlement}
               players={players}
               sessions={sessions}
             />
@@ -1160,30 +687,77 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
           {section === "settings" && (
             <SettingsPage
               activeGroup={activeGroup}
-              mode={bootstrap.mode}
               onSignOut={handleSignOut}
               playerCount={players.length}
               user={bootstrap.user}
             />
           )}
+            </motion.div>
+          </AnimatePresence>
+          </motion.div>
         </main>
       </div>
 
-      <nav className="mobile-nav" aria-label="Primary navigation">
-        {primaryNavigation.map(({ id, label, icon: Icon }) => (
-          <button
-            aria-current={section === id ? "page" : undefined}
-            className={`mobile-nav-item${section === id ? " active" : ""}`}
-            key={id}
-            onClick={() => navigate(id)}
-            type="button"
-          >
-            <Icon size={20} strokeWidth={1.9} />
-            <span>{label}</span>
-          </button>
-        ))}
-      </nav>
+      <PullToRefresh
+        enabled
+        onRefresh={async () => {
+          const result = await refreshWorkspace(activeGroup?.id);
+          if (!result.ok && result.error) showToast(result.error, "error");
+        }}
+      />
 
+      <EdgeSwipeBack
+        enabled={backRoute !== null}
+        offset={swipeOffset}
+        onBack={() => {
+          if (backRoute) commitRoute(backRoute, "replace");
+        }}
+      />
+
+      <AnimatePresence initial={false}>
+      {!isInsideSession && (
+        <motion.nav
+          animate={{ y: 0 }}
+          aria-label="Primary navigation"
+          className="mobile-nav"
+          exit={{ y: "100%" }}
+          initial={{ y: "100%" }}
+          key="primary-nav"
+          transition={springs.sheet}
+        >
+          {primaryNavigation.map(({ id, label, icon: Icon }) => {
+            const active = section === id;
+            return (
+              <button
+                aria-current={active ? "page" : undefined}
+                className={`mobile-nav-item${active ? " active" : ""}`}
+                key={id}
+                onClick={() => navigate(id)}
+                type="button"
+              >
+                {active && (
+                  <motion.span
+                    className="mobile-nav-active-bg"
+                    layoutId="mobile-nav-pill"
+                    transition={{ damping: 30, stiffness: 420, type: "spring" }}
+                  />
+                )}
+                <motion.span
+                  animate={active ? { scale: [1, 1.28, 1] } : { scale: 1 }}
+                  style={{ display: "inline-flex" }}
+                  transition={{ duration: 0.32, ease: "easeOut" }}
+                >
+                  <Icon size={20} strokeWidth={1.9} />
+                </motion.span>
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </motion.nav>
+      )}
+      </AnimatePresence>
+
+      <AnimatePresence>
       {isPlayerDialogOpen && (
         <PlayerFormDialog
           editingPlayerId={editingPlayerId}
@@ -1194,6 +768,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
           onSave={savePlayer}
         />
       )}
+      </AnimatePresence>
 
       {sessionEditorOpen && (
         <SessionEditorModal
@@ -1202,6 +777,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
           draft={sessionEditorDraft}
           editingSession={sessionEditingRecord}
           error={sessionEditorError}
+          onAddInlinePlayer={addInlinePlayer}
           onChangeBookerName={setSessionBookerName}
           onClose={closeSessionEditor}
           onContinueWithBooker={continueWithSessionBooker}
@@ -1213,6 +789,7 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
         />
       )}
 
+      <AnimatePresence>
       {playerPendingDeletion && (
         <DeletePlayerDialog
           blocker={playerDeleteBlocker}
@@ -1222,8 +799,10 @@ export default function SmashTrack({ initialBootstrap }: { initialBootstrap: Wor
           player={playerPendingDeletion}
         />
       )}
+      </AnimatePresence>
 
       <ToastViewport onDismiss={dismissToast} toasts={toasts} />
     </div>
+    </MotionConfig>
   );
 }

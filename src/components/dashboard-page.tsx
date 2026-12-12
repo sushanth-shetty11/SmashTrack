@@ -67,32 +67,6 @@ export default function DashboardPage({
         </button>
       </div>
 
-      <section className="hero">
-        <div className="hero-copy">
-          <p className="eyebrow">BADMINTON, ACCOUNTED FOR</p>
-          <h1>MORE COURT TIME.<br />LESS SCOREKEEPING.</h1>
-          <p>Keep attendance, doubles pairings, and individual bets crystal clear across every game.</p>
-          <div className="hero-actions">
-            {canManage ? (
-              <button className="button button-primary" onClick={onCreateSession} type="button">
-                <CalendarDays size={16} />Create a session
-              </button>
-            ) : (
-              <button className="button button-primary" onClick={() => onNavigate("sessions")} type="button">
-                <CalendarDays size={16} />View sessions
-              </button>
-            )}
-            {openSession && (
-              <button className="button button-ink-outline" onClick={() => onOpenSession(openSession.id)} type="button">
-                {openSession.status === "active" ? "Resume live session" : "Open next session"}
-                <ArrowRight size={15} />
-              </button>
-            )}
-          </div>
-        </div>
-        <div className="hero-mark" aria-hidden="true"><Shuttlecock /></div>
-      </section>
-
       {openSession && (
         <button className="live-session-banner" onClick={() => onOpenSession(openSession.id)} type="button">
           <div>
@@ -103,11 +77,37 @@ export default function DashboardPage({
             <span>{formatSessionDate(openSession.sessionDate)} · {openSession.startTime}–{openSession.endTime} · {openSession.playerIds.length} players</span>
           </div>
           <span className="banner-cta">
-            {openSession.status === "active" ? "Continue" : "Setup"}
+            {openSession.status === "active" ? "Resume session" : "Open session"}
             <ArrowRight size={15} />
           </span>
         </button>
       )}
+
+      <section className="hero">
+        <div className="hero-copy">
+          <p className="eyebrow">BADMINTON, ACCOUNTED FOR</p>
+          <h1>MORE COURT TIME.<br />LESS SCOREKEEPING.</h1>
+          <p>Run 1v1 or 2v2 matches, keep court rotation fair, and settle court + bets at the end.</p>
+          <div className="hero-actions">
+            {canManage ? (
+              <button className="button button-primary" onClick={onCreateSession} type="button">
+                <CalendarDays size={16} />+ New session
+              </button>
+            ) : (
+              <button className="button button-primary" onClick={() => onNavigate("sessions")} type="button">
+                <CalendarDays size={16} />View sessions
+              </button>
+            )}
+            {openSession && (
+              <button className="button button-ink-outline" onClick={() => onOpenSession(openSession.id)} type="button">
+                {openSession.status === "active" ? "Jump into live court" : "Setup session"}
+                <ArrowRight size={15} />
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="hero-mark" aria-hidden="true"><Shuttlecock /></div>
+      </section>
 
       <section aria-label="Group overview" className="stats-strip">
         <Stat label="Active players" value={activePlayerCount} detail={`${players.length} on roster`} />
@@ -152,18 +152,18 @@ export default function DashboardPage({
             {canManage && (
               <button className="quick-action" onClick={onCreateSession} type="button">
                 <span className="quick-icon"><CalendarDays size={17} /></span>
-                <span className="quick-title">Create a session<span className="quick-description">Set court cost and confirm players</span></span>
+                <span className="quick-title">+ New session<span className="quick-description">Set court cost and pick players</span></span>
                 <ArrowRight size={15} />
               </button>
             )}
             <button className="quick-action" onClick={() => onNavigate("matches")} type="button">
               <span className="quick-icon"><Trophy size={17} /></span>
-              <span className="quick-title">Match history<span className="quick-description">See winners and pair payouts</span></span>
+              <span className="quick-title">All match history<span className="quick-description">Filter and fix past results across sessions</span></span>
               <ArrowRight size={15} />
             </button>
             <button className="quick-action" onClick={() => onNavigate("settlement")} type="button">
               <span className="quick-icon"><BadgeIndianRupee size={17} /></span>
-              <span className="quick-title">Group balances<span className="quick-description">Court split and match settlements</span></span>
+              <span className="quick-title">Settle balances<span className="quick-description">Split bets and court fees, mark paid</span></span>
               <ArrowRight size={15} />
             </button>
           </div>

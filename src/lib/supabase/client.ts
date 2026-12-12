@@ -2,8 +2,9 @@
 
 import { createBrowserClient } from "@supabase/ssr";
 import { getSupabaseConfig, type SupabaseConfig } from "@/lib/supabase/config";
+import type { Database } from "@/lib/supabase/database.types";
 
-type BrowserClient = ReturnType<typeof createBrowserClient>;
+type BrowserClient = ReturnType<typeof createBrowserClient<Database>>;
 
 let cachedClient: { key: string; client: BrowserClient } | null = null;
 
@@ -16,7 +17,7 @@ export function createSupabaseBrowserClient(overrideConfig?: SupabaseConfig | nu
   if (cachedClient && cachedClient.key === cacheKey) {
     return cachedClient.client;
   }
-  const client = createBrowserClient(config.url, config.anonKey);
+  const client = createBrowserClient<Database>(config.url, config.anonKey);
   cachedClient = { key: cacheKey, client };
   return client;
 }

@@ -2,7 +2,7 @@
 
 import { Activity } from "lucide-react";
 
-export type Section = "dashboard" | "players" | "sessions" | "matches" | "settlement" | "settings";
+export type Section = "dashboard" | "players" | "sessions" | "matches" | "leaderboard" | "settlement" | "settings";
 
 export function Brand({ onClick }: { onClick: () => void }) {
   return (

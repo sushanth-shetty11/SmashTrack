@@ -19,6 +19,7 @@ export default function PlayerSelect({
   ariaLabel,
   className = "",
   compact = false,
+  disabled = false,
   id,
   onChange,
   options,
@@ -27,6 +28,7 @@ export default function PlayerSelect({
   ariaLabel: string;
   className?: string;
   compact?: boolean;
+  disabled?: boolean;
   id?: string;
   onChange: (value: string) => void;
   options: PlayerSelectOption[];
@@ -168,8 +170,9 @@ export default function PlayerSelect({
         aria-haspopup="listbox"
         aria-label={ariaLabel}
         className="player-picker-trigger"
+        disabled={disabled}
         id={id}
-        onClick={() => isOpen ? closeMenu() : openMenu(false)}
+        onClick={() => !disabled && (isOpen ? closeMenu() : openMenu(false))}
         onKeyDown={(event) => {
           if (!isOpen && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
             event.preventDefault();

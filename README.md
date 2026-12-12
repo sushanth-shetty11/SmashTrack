@@ -50,3 +50,5 @@ NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<your-publishable-or-anon-key>
 - [supabase-migrations.yml](.github/workflows/supabase-migrations.yml) pushes `supabase/migrations/**` on pushes to `main`.
 - [ci.yml](.github/workflows/ci.yml) runs `npm test`, `npx tsc --noEmit`, `npm run lint`, and `npm run build`.
 - Deploy directly to Vercel with `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and allow `https://<your-vercel-domain>/auth/callback` in Supabase **Authentication → URL Configuration**.
+
+Environments, staging and production setup: see [docs/ENVIRONMENTS.md](docs/ENVIRONMENTS.md).

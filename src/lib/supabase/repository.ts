@@ -41,6 +41,7 @@ type SessionRow = {
   summary_code?: string | null;
   players_confirmed: boolean;
   workflow_step: BadmintonSession["workflowStep"];
+  last_match_format?: string | null;
   draft_team_a_player_ids: string[] | null;
   draft_team_b_player_ids: string[] | null;
   draft_betting_pairs: BadmintonSession["draftBettingPairs"] | null;
@@ -68,6 +69,7 @@ type MatchRow = {
   match_number: number;
   winning_team: "A" | "B" | null;
   status: MatchRecord["status"];
+  game_scores?: MatchRecord["gameScores"] | null;
   created_at: string;
   updated_at: string;
 };
@@ -93,6 +95,7 @@ type SettlementRow = {
   from_player_id: string;
   to_player_id: string;
   amount_paise: number | string;
+  settlement_type?: string | null;
   created_at: string;
 };
 
@@ -136,7 +139,7 @@ async function loadGroupWorkspaceData(
     supabase
       .from("sessions")
       .select(
-        "id, name, session_date, start_time, end_time, court_cost_paise, booked_by_player_id, default_bet_paise, status, summary_code, players_confirmed, workflow_step, draft_team_a_player_ids, draft_team_b_player_ids, draft_betting_pairs, created_at",
+        "id, name, session_date, start_time, end_time, court_cost_paise, booked_by_player_id, default_bet_paise, status, summary_code, players_confirmed, workflow_step, last_match_format, draft_team_a_player_ids, draft_team_b_player_ids, draft_betting_pairs, created_at",
       )
       .eq("group_id", groupId)
       .order("session_date", { ascending: false }),
@@ -152,7 +155,7 @@ async function loadGroupWorkspaceData(
       .order("created_at", { ascending: true }),
     supabase
       .from("matches")
-      .select("id, session_id, match_number, winning_team, status, created_at, updated_at")
+      .select("id, session_id, match_number, winning_team, status, game_scores, created_at, updated_at")
       .eq("group_id", groupId)
       .order("match_number", { ascending: true }),
     supabase
@@ -167,9 +170,9 @@ async function loadGroupWorkspaceData(
       .order("pairing_number", { ascending: true }),
     supabase
       .from("settlements")
-      .select("id, from_player_id, to_player_id, amount_paise, created_at")
+      .select("id, from_player_id, to_player_id, amount_paise, settlement_type, created_at")
       .eq("group_id", groupId)
-      .eq("settlement_type", "betting")
+      .in("settlement_type", ["betting", "combined"])
       .order("created_at", { ascending: true }),
   ]);
 
@@ -228,6 +231,7 @@ async function loadGroupWorkspaceData(
       playerIds,
       playersConfirmed: row.players_confirmed,
       workflowStep: row.workflow_step,
+      lastMatchFormat: row.last_match_format === "1v1" ? "1v1" : "2v2",
       draftTeamAPlayerIds: row.draft_team_a_player_ids ?? [],
       draftTeamBPlayerIds: row.draft_team_b_player_ids ?? [],
       draftBettingPairs: Array.isArray(row.draft_betting_pairs) ? row.draft_betting_pairs : [],
@@ -251,34 +255,32 @@ async function loadGroupWorkspaceData(
   }
 
   const matches: MatchRecord[] = ((matchesRes.data ?? []) as MatchRow[])
-    .map((row) => {
+    .map((row): MatchRecord | null => {
       const teams = matchPlayerMap.get(row.id);
       const pairs = bettingPairMap.get(row.id) ?? [];
-      if (!teams || teams.A.length !== 2 || teams.B.length !== 2 || pairs.length !== 2) {
+      if (
+        !teams
+        || (teams.A.length !== 1 && teams.A.length !== 2)
+        || teams.A.length !== teams.B.length
+        || pairs.length !== teams.A.length
+      ) {
         return null;
       }
       return {
         id: row.id,
         sessionId: row.session_id,
         matchNumber: Number(row.match_number),
-        teamAPlayerIds: [teams.A[0], teams.A[1]] as [string, string],
-        teamBPlayerIds: [teams.B[0], teams.B[1]] as [string, string],
-        bettingPairs: [
-          {
-            id: pairs[0].id,
-            playerAId: pairs[0].player_a_id,
-            playerBId: pairs[0].player_b_id,
-            amountPaise: Number(pairs[0].bet_amount_paise),
-          },
-          {
-            id: pairs[1].id,
-            playerAId: pairs[1].player_a_id,
-            playerBId: pairs[1].player_b_id,
-            amountPaise: Number(pairs[1].bet_amount_paise),
-          },
-        ] as MatchRecord["bettingPairs"],
+        teamAPlayerIds: teams.A,
+        teamBPlayerIds: teams.B,
+        bettingPairs: pairs.map((pair) => ({
+          id: pair.id,
+          playerAId: pair.player_a_id,
+          playerBId: pair.player_b_id,
+          amountPaise: Number(pair.bet_amount_paise),
+        })),
         winningTeam: row.winning_team,
         status: row.status,
+        gameScores: Array.isArray(row.game_scores) ? row.game_scores : [],
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       };
@@ -290,6 +292,7 @@ async function loadGroupWorkspaceData(
     fromPlayerId: row.from_player_id,
     toPlayerId: row.to_player_id,
     amountPaise: Number(row.amount_paise),
+    settlementType: row.settlement_type === "combined" ? "combined" : "betting",
     createdAt: row.created_at,
   }));
 
@@ -300,7 +303,6 @@ export async function getWorkspaceBootstrap(requestedGroupId?: string | null): P
   const supabaseConfig = getSupabaseConfig();
   if (!supabaseConfig || !isSupabaseConfigured()) {
     return {
-      mode: "local",
       supabaseConfig: null,
       user: null,
       groups: [],
@@ -321,7 +323,6 @@ export async function getWorkspaceBootstrap(requestedGroupId?: string | null): P
     const { data: userData, error: userError } = await supabase.auth.getUser();
     if (userError || !userData.user) {
       return {
-        mode: "supabase",
         supabaseConfig,
         user: null,
         groups: [],
@@ -361,8 +362,13 @@ export async function getWorkspaceBootstrap(requestedGroupId?: string | null): P
         p_name: defaultWorkspaceName,
       });
       if (!created.error && Array.isArray(created.data) && created.data.length > 0) {
-        groups = (created.data as GroupRow[]).map((row) =>
-          mapGroupRow({ ...row, created_at: new Date().toISOString() }),
+        groups = created.data.map((row) =>
+          mapGroupRow({
+            id: row.id,
+            name: row.name,
+            role: row.role,
+            created_at: new Date().toISOString(),
+          }),
         );
       }
     }
@@ -372,7 +378,6 @@ export async function getWorkspaceBootstrap(requestedGroupId?: string | null): P
 
   if (!activeGroup) {
     return {
-      mode: "supabase",
       supabaseConfig,
       user,
       groups,
@@ -383,7 +388,6 @@ export async function getWorkspaceBootstrap(requestedGroupId?: string | null): P
 
   const data = await loadGroupWorkspaceData(supabase, activeGroup.id);
   return {
-    mode: "supabase",
     supabaseConfig,
     user,
     groups,

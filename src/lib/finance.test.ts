@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canDeleteSession, generateSummaryCode, parseRupeesToPaise, sessionSchema, splitCourtCost } from "./finance";
+import {
+  buildDefaultSessionName,
+  canDeleteSession,
+  generateSummaryCode,
+  parseRupeesToPaise,
+  sessionSchema,
+  shiftEndTimePreservingDuration,
+  splitCourtCost,
+} from "./finance";
 
 test("splits ₹600 equally across six attending players", () => {
   const players = ["a", "b", "c", "d", "e", "f"];
@@ -115,4 +123,12 @@ test("matches UUID sort order regardless of input order when splitting Rs 500 ac
     assert.equal(sharesA[id], 7143);
   }
   assert.equal(Object.values(sharesA).reduce((sum, share) => sum + share, 0), 50_000);
+});
+
+test("builds time-of-day default session name and preserves duration on start time shift", () => {
+  assert.match(buildDefaultSessionName("2026-12-12", "08:30"), /Morning 8:30 AM$/);
+  assert.match(buildDefaultSessionName("2026-12-12", "14:15"), /Afternoon 2:15 PM$/);
+  assert.match(buildDefaultSessionName("2026-12-12", "19:00"), /Evening 7:00 PM$/);
+  assert.equal(shiftEndTimePreservingDuration("19:00", "21:00", "17:30"), "19:30");
+  assert.equal(shiftEndTimePreservingDuration("22:00", "23:00", "23:30"), "23:59");
 });

@@ -50,17 +50,29 @@ export async function POST(
     .select("id, from_player_id, to_player_id, amount_paise, created_at")
     .single();
 
-  if (error || !data) {
-    return apiError(error?.message ?? "Could not record court payment.");
+  let payment = data;
+  if (error?.code === "23505" && id) {
+    // Retried request with the same id: return the payment that already exists.
+    const { data: existing } = await auth.supabase
+      .from("court_payments")
+      .select("id, from_player_id, to_player_id, amount_paise, created_at")
+      .eq("group_id", groupId)
+      .eq("id", id)
+      .maybeSingle();
+    payment = existing;
+  }
+
+  if (!payment) {
+    return apiError(error?.message ?? "Could not record court payment.", error?.code === "23505" ? 409 : 400);
   }
 
   return NextResponse.json({
     payment: {
-      id: data.id,
-      fromPlayerId: data.from_player_id,
-      toPlayerId: data.to_player_id,
-      amountPaise: Number(data.amount_paise),
-      createdAt: data.created_at,
+      id: payment.id,
+      fromPlayerId: payment.from_player_id,
+      toPlayerId: payment.to_player_id,
+      amountPaise: Number(payment.amount_paise),
+      createdAt: payment.created_at,
     },
   }, { status: 201 });
 }

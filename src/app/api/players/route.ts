@@ -28,9 +28,22 @@ export async function POST(request: Request) {
     .select("id, name, is_active, created_at")
     .single();
 
-  if (error || !data) {
+  let player = data;
+  if (error?.code === "23505" && parsed.data.id) {
+    // Retried request with the same id: return the player that already exists.
+    const { data: existing } = await auth.supabase
+      .from("players")
+      .select("id, name, is_active, created_at")
+      .eq("group_id", parsed.data.groupId)
+      .eq("id", parsed.data.id)
+      .maybeSingle();
+    player = existing;
+  }
+
+  if (!player) {
+    if (error?.code === "23505") return apiError("A player with that name already exists.", 409);
     return apiError(error?.message ?? "Could not create player.");
   }
 
-  return NextResponse.json({ player: mapPlayerRow(data) }, { status: 201 });
+  return NextResponse.json({ player: mapPlayerRow(player) }, { status: 201 });
 }

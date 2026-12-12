@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { canDeleteSession, sessionSchema } from "@/lib/finance";
+import type { Database, Json } from "@/lib/supabase/database.types";
 import { apiError, requireManageGroupContext } from "@/lib/supabase/repository";
 
 const updateSessionBodySchema = z.object({
@@ -37,6 +38,7 @@ export async function PATCH(
   const [
     { data: existingSession, error: fetchError },
     { data: existingAttendees, error: attendeesFetchError },
+    { count: courtPaymentCount, error: paymentCountError },
   ] = await Promise.all([
     auth.supabase
       .from("sessions")
@@ -49,14 +51,19 @@ export async function PATCH(
       .select("player_id")
       .eq("group_id", groupId)
       .eq("session_id", sessionId),
+    auth.supabase
+      .from("court_payments")
+      .select("id", { count: "exact", head: true })
+      .eq("group_id", groupId)
+      .eq("session_id", sessionId),
   ]);
 
   if (fetchError || !existingSession) {
     return apiError(fetchError?.message ?? "Session not found.", 404);
   }
 
-  if (attendeesFetchError) {
-    return apiError(attendeesFetchError.message);
+  if (attendeesFetchError || paymentCountError) {
+    return apiError(attendeesFetchError?.message ?? paymentCountError?.message ?? "Could not inspect session.");
   }
 
   const currentAttendeeIds = new Set((existingAttendees ?? []).map((row) => row.player_id as string));
@@ -64,8 +71,30 @@ export async function PATCH(
   const toInsert = session.playerIds.filter((id) => !currentAttendeeIds.has(id));
   const toDelete = [...currentAttendeeIds].filter((id) => !nextAttendeeIds.has(id));
 
-  if ((toInsert.length > 0 || toDelete.length > 0) && existingSession.status !== "scheduled") {
-    return apiError("Attendance is locked after a session starts.");
+  if (toDelete.length > 0 && existingSession.status !== "scheduled" && existingSession.status !== "active") {
+    return apiError("Players cannot be removed after a session is closed.");
+  }
+  if (toDelete.length > 0 && existingSession.status === "active") {
+    // A live session lets a player leave until they have played a match in it.
+    const { data: playedRows, error: playedError } = await auth.supabase
+      .from("match_players")
+      .select("player_id, matches!inner(session_id, status)")
+      .eq("group_id", groupId)
+      .eq("matches.session_id", sessionId)
+      .neq("matches.status", "abandoned")
+      .in("player_id", toDelete);
+    if (playedError) {
+      return apiError(playedError.message);
+    }
+    if ((playedRows ?? []).length > 0) {
+      return apiError("Players who have played a match cannot be removed from the session.");
+    }
+  }
+  if (toInsert.length > 0 && existingSession.status !== "scheduled" && existingSession.status !== "active") {
+    return apiError("Players cannot be added after a session is closed.");
+  }
+  if ((toInsert.length > 0 || toDelete.length > 0) && (courtPaymentCount ?? 0) > 0) {
+    return apiError("Attendance cannot change after court payments are recorded.");
   }
 
   // Insert new attendees (including any new booker) before updating booked_by_player_id and removing dropped players.
@@ -87,7 +116,7 @@ export async function PATCH(
 
   // Only include court_cost_paise / booked_by_player_id when changed so Postgres
   // does not fire after-update-of-court_cost_paise triggers unnecessarily.
-  const updatePayload: Record<string, unknown> = {
+  const updatePayload: Database["public"]["Tables"]["sessions"]["Update"] = {
     name: session.name || "Badminton session",
     session_date: session.sessionDate,
     start_time: session.startTime,
@@ -96,9 +125,10 @@ export async function PATCH(
     status: session.status,
     players_confirmed: session.playersConfirmed,
     workflow_step: session.workflowStep,
+    last_match_format: session.lastMatchFormat ?? "2v2",
     draft_team_a_player_ids: session.draftTeamAPlayerIds,
     draft_team_b_player_ids: session.draftTeamBPlayerIds,
-    draft_betting_pairs: session.draftBettingPairs,
+    draft_betting_pairs: session.draftBettingPairs as unknown as NonNullable<Json>,
     updated_at: new Date().toISOString(),
   };
 
@@ -119,7 +149,7 @@ export async function PATCH(
     return apiError(updateError.message);
   }
 
-  if (toDelete.length > 0 && existingSession.status === "scheduled") {
+  if (toDelete.length > 0) {
     const { error: deleteAttendeesError } = await auth.supabase
       .from("session_players")
       .delete()

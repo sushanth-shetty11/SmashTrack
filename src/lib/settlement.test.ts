@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { filterSettlementsAfterSessionDeletion, getBalances, getCourtObligations, minimizeTransfers } from "./settlement";
+import { filterSettlementsAfterSessionDeletion, getBalances, getCombinedSuggestions, getCourtObligations, minimizeTransfers, partitionSettlementsBySession } from "./settlement";
 
 test("combines the five sample match transactions into two transfers", () => {
   const balances = getBalances([
@@ -134,4 +134,155 @@ test("filterSettlementsAfterSessionDeletion removes involved settlements and pre
 
   assert.deepEqual(result.removedSettlementIds, [deletedSessionSettlement.id]);
   assert.deepEqual(result.remainingPayments, [olderSettlement]);
+});
+
+test("combined suggestions merge betting balances with unpaid court shares cleanly", () => {
+  const session = {
+    id: "00000000-0000-4000-8000-000000000501",
+    name: "Sunday Evening",
+    sessionDate: "2026-12-12",
+    startTime: "19:00",
+    endTime: "21:00",
+    courtCostPaise: 40_000,
+    bookedByPlayerId: "p1",
+    defaultBetPaise: 2_000,
+    status: "completed" as const,
+    playerIds: ["p1", "p2", "p3", "p4"],
+    playersConfirmed: true,
+    workflowStep: "summary" as const,
+    draftTeamAPlayerIds: [],
+    draftTeamBPlayerIds: [],
+    draftBettingPairs: [],
+    courtPayments: [],
+    createdAt: "2026-12-12T10:00:00.000Z",
+  };
+  const match = {
+    id: "00000000-0000-4000-8000-000000000601",
+    sessionId: session.id,
+    matchNumber: 1,
+    teamAPlayerIds: ["p1", "p2"],
+    teamBPlayerIds: ["p3", "p4"],
+    bettingPairs: [
+      { id: "10000000-0000-4000-8000-000000000601", playerAId: "p1", playerBId: "p3", amountPaise: 5_000 },
+      { id: "20000000-0000-4000-8000-000000000601", playerAId: "p2", playerBId: "p4", amountPaise: 5_000 },
+    ],
+    winningTeam: "A" as const,
+    status: "completed" as const,
+    createdAt: "2026-12-12T10:15:00.000Z",
+    updatedAt: "2026-12-12T10:15:00.000Z",
+  };
+
+  const combined = getCombinedSuggestions([session], [match], []);
+  assert.deepEqual(
+    combined.sort((a, b) => a.fromPlayerId.localeCompare(b.fromPlayerId)),
+    [
+      { fromPlayerId: "p2", toPlayerId: "p1", amountPaise: 5_000 },
+      { fromPlayerId: "p3", toPlayerId: "p1", amountPaise: 15_000 },
+      { fromPlayerId: "p4", toPlayerId: "p1", amountPaise: 15_000 },
+    ],
+  );
+});
+
+test("partitionSettlementsBySession groups session payouts cleanly without cross-session leakage", () => {
+  const s1 = {
+    id: "00000000-0000-4000-8000-000000000701",
+    name: "Friday",
+    sessionDate: "2026-12-11",
+    startTime: "19:00",
+    endTime: "21:00",
+    courtCostPaise: 0,
+    bookedByPlayerId: "p1",
+    defaultBetPaise: 2_000,
+    status: "completed" as const,
+    playerIds: ["p1", "p2"],
+    playersConfirmed: true,
+    workflowStep: "summary" as const,
+    draftTeamAPlayerIds: [],
+    draftTeamBPlayerIds: [],
+    draftBettingPairs: [],
+    courtPayments: [],
+    createdAt: "2026-12-11T10:00:00.000Z",
+  };
+  const s2 = {
+    ...s1,
+    id: "00000000-0000-4000-8000-000000000702",
+    name: "Saturday",
+    sessionDate: "2026-12-12",
+    createdAt: "2026-12-12T10:00:00.000Z",
+  };
+  const m1 = {
+    id: "00000000-0000-4000-8000-000000000801",
+    sessionId: s1.id,
+    matchNumber: 1,
+    teamAPlayerIds: ["p1"],
+    teamBPlayerIds: ["p2"],
+    bettingPairs: [{ id: "10000000-0000-4000-8000-000000000801", playerAId: "p1", playerBId: "p2", amountPaise: 2_000 }],
+    winningTeam: "A" as const,
+    status: "completed" as const,
+    createdAt: "2026-12-11T10:30:00.000Z",
+    updatedAt: "2026-12-11T10:30:00.000Z",
+  };
+  const m2 = {
+    id: "00000000-0000-4000-8000-000000000802",
+    sessionId: s2.id,
+    matchNumber: 1,
+    teamAPlayerIds: ["p1"],
+    teamBPlayerIds: ["p2"],
+    bettingPairs: [{ id: "10000000-0000-4000-8000-000000000802", playerAId: "p1", playerBId: "p2", amountPaise: 5_000 }],
+    winningTeam: "B" as const,
+    status: "completed" as const,
+    createdAt: "2026-12-12T10:30:00.000Z",
+    updatedAt: "2026-12-12T10:30:00.000Z",
+  };
+  const payment = {
+    id: "00000000-0000-4000-8000-000000000901",
+    fromPlayerId: "p2",
+    toPlayerId: "p1",
+    amountPaise: 2_000,
+    settlementType: "betting" as const,
+    createdAt: "2026-12-11T12:00:00.000Z",
+  };
+
+  const partitioned = partitionSettlementsBySession([s1, s2], [m1, m2], [payment]);
+  assert.deepEqual(partitioned.bySessionId.get(s1.id), [payment]);
+  assert.equal(partitioned.bySessionId.get(s2.id), undefined);
+  assert.deepEqual(partitioned.unallocatedPayments, []);
+});
+function seededBalances(seed: number, players: number): Map<string, number> {
+  let state = seed;
+  const next = () => {
+    state = (state * 1664525 + 1013904223) % 4294967296;
+    return state / 4294967296;
+  };
+  const balances = new Map<string, number>();
+  let total = 0;
+  for (let index = 0; index < players - 1; index += 1) {
+    const amount = Math.round((next() - 0.5) * 20_000);
+    balances.set(`player-${String(index).padStart(2, "0")}`, amount);
+    total += amount;
+  }
+  balances.set(`player-${String(players - 1).padStart(2, "0")}`, -total);
+  return balances;
+}
+
+test("minimizeTransfers settles every balance for larger groups", () => {
+  for (const players of [10, 12, 14]) {
+    for (let seed = 1; seed <= 5; seed += 1) {
+      const balances = seededBalances(seed, players);
+      const transfers = minimizeTransfers(balances);
+      const remaining = new Map(balances);
+      for (const transfer of transfers) {
+        remaining.set(transfer.fromPlayerId, (remaining.get(transfer.fromPlayerId) ?? 0) + transfer.amountPaise);
+        remaining.set(transfer.toPlayerId, (remaining.get(transfer.toPlayerId) ?? 0) - transfer.amountPaise);
+      }
+      for (const amount of remaining.values()) assert.equal(amount, 0);
+      assert.ok(transfers.length <= players - 1);
+    }
+  }
+});
+
+test("minimizeTransfers is independent of map insertion order", () => {
+  const balances = seededBalances(7, 12);
+  const reversed = new Map([...balances.entries()].reverse());
+  assert.deepEqual(minimizeTransfers(balances), minimizeTransfers(reversed));
 });

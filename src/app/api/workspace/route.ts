@@ -8,6 +8,11 @@ export async function GET(request: Request) {
     const bootstrap = await getWorkspaceBootstrap(groupId);
     return NextResponse.json(bootstrap);
   } catch (error) {
-    return apiError(error instanceof Error ? error.message : "Failed to load workspace.", 500);
+    const raw = error instanceof Error ? error.message : "Failed to load workspace.";
+    const isDbUnreachable = /fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT/i.test(raw);
+    return apiError(
+      isDbUnreachable ? "Database service is unreachable. Start Supabase/backend and try again." : raw,
+      isDbUnreachable ? 503 : 500,
+    );
   }
 }

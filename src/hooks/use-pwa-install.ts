@@ -7,23 +7,6 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
-function subscribeOnlineStatus(callback: () => void) {
-  window.addEventListener("online", callback);
-  window.addEventListener("offline", callback);
-  return () => {
-    window.removeEventListener("online", callback);
-    window.removeEventListener("offline", callback);
-  };
-}
-
-function getOnlineSnapshot() {
-  return typeof navigator === "undefined" ? true : navigator.onLine;
-}
-
-export function useOnlineStatus(): boolean {
-  return useSyncExternalStore(subscribeOnlineStatus, getOnlineSnapshot, () => true);
-}
-
 const noopSubscribe = () => () => {};
 
 function subscribeStandalone(callback: () => void) {

@@ -1,7 +1,8 @@
 "use client";
 
-import { ArrowRight, ClipboardList, ShieldAlert, X } from "lucide-react";
+import { ArrowRight, ClipboardList, X } from "lucide-react";
 import { useMemo, useState } from "react";
+import EmptyState from "@/components/empty-state";
 import ConfirmDialog from "@/components/confirm-dialog";
 import type { ToastTone } from "@/hooks/use-toast";
 import { formatPaise, type BadmintonSession } from "@/lib/finance";
@@ -18,7 +19,6 @@ const matchTimestampFormatter = new Intl.DateTimeFormat("en", {
 export default function MatchesPage({
   canManage,
   matches,
-  mode,
   players,
   sessions,
   onGoToSessions,
@@ -28,7 +28,6 @@ export default function MatchesPage({
 }: {
   canManage: boolean;
   matches: MatchRecord[];
-  mode: "local" | "supabase";
   players: Player[];
   sessions: BadmintonSession[];
   onGoToSessions: () => void;
@@ -44,6 +43,7 @@ export default function MatchesPage({
   const [confirmAction, setConfirmAction] = useState<
     | { kind: "correct"; match: MatchRecord; winningTeam: "A" | "B" }
     | { kind: "delete"; match: MatchRecord }
+    | { kind: "cancel"; match: MatchRecord }
     | null
   >(null);
 
@@ -64,7 +64,7 @@ export default function MatchesPage({
     return sessionById.get(id)?.name ?? "Session removed";
   }
 
-  function teamNames(ids: [string, string]) {
+  function teamNames(ids: readonly string[]) {
     return formatPairNames(ids, playerName);
   }
 
@@ -89,9 +89,9 @@ export default function MatchesPage({
     setConfirmAction({ kind: "correct", match, winningTeam });
   }
 
-  function requestDeleteMatch(match: MatchRecord) {
-    if (!canManage || match.status === "in_progress") return;
-    setConfirmAction({ kind: "delete", match });
+  function requestCancelLiveMatch(match: MatchRecord) {
+    if (!canManage || match.status !== "in_progress") return;
+    setConfirmAction({ kind: "cancel", match });
   }
 
   async function handleConfirm() {
@@ -111,6 +111,22 @@ export default function MatchesPage({
       } else {
         setError("");
         onNotify(`Match #${action.match.matchNumber} updated: ${winningTeamLabel(action.match, action.winningTeam)} won.`);
+      }
+      return;
+    }
+
+    if (action.kind === "cancel") {
+      const ok = await onUpdateMatch({
+        ...action.match,
+        winningTeam: null,
+        status: "abandoned",
+        updatedAt: new Date().toISOString(),
+      });
+      if (!ok) {
+        setError("The live match could not be cancelled.");
+      } else {
+        setError("");
+        onNotify(`Cancelled live match #${action.match.matchNumber}.`, "info");
       }
       return;
     }
@@ -135,13 +151,6 @@ export default function MatchesPage({
         </div>
         <button className="button button-primary" onClick={onGoToSessions} type="button">Open sessions<ArrowRight size={14} /></button>
       </div>
-
-      {mode === "local" && (
-        <div className="local-notice" role="status">
-          <ShieldAlert size={16} />
-          <span><strong>Local development mode.</strong> Match records and result corrections are stored only in this browser.</span>
-        </div>
-      )}
 
       <section className="match-session-cta">
         <div>
@@ -174,12 +183,13 @@ export default function MatchesPage({
         </div>
 
         {filteredMatches.length === 0 ? (
-          <div className="empty-state">
-            <ClipboardList size={20} />
-            <strong>No matches found</strong>
-            <p>Completed results and filters will appear here. Start a match from a confirmed session.</p>
+          <EmptyState
+            description="Finished matches appear here with scores and who won the bet."
+            icon={ClipboardList}
+            title="No matches found"
+          >
             <button className="button button-secondary" onClick={onGoToSessions} type="button">Open sessions<ArrowRight size={14} /></button>
-          </div>
+          </EmptyState>
         ) : (
           <div className="match-history-list">
             {filteredMatches.map((match) => {
@@ -242,8 +252,11 @@ export default function MatchesPage({
                           Switch to {winningTeamLabel(match, oppositeSide)}
                         </button>
                       )}
+                      {canManage && match.status === "in_progress" && (
+                        <button className="text-action danger-action" onClick={() => requestCancelLiveMatch(match)} type="button"><X size={12} />Cancel live match</button>
+                      )}
                       {canManage && match.status !== "in_progress" && (
-                        <button className="text-action danger-action" onClick={() => requestDeleteMatch(match)} type="button"><X size={12} />Delete</button>
+                        <button className="text-action danger-action" onClick={() => setConfirmAction({ kind: "delete", match })} type="button"><X size={12} />Delete</button>
                       )}
                     </div>
                   </div>
@@ -257,17 +270,21 @@ export default function MatchesPage({
       <ConfirmDialog
         confirmLabel={confirmAction?.kind === "delete"
           ? "Delete match"
-          : `Save ${confirmAction ? winningTeamLabel(confirmAction.match, confirmAction.winningTeam) : ""}`}
+          : confirmAction?.kind === "cancel"
+            ? "Cancel match"
+            : `Save ${confirmAction ? winningTeamLabel(confirmAction.match, confirmAction.winningTeam) : ""}`}
         description={
           confirmAction?.kind === "delete"
             ? `Delete match #${confirmAction.match.matchNumber}? Player counts, MVP stats, and match payments will recalculate automatically.`
-            : `Save ${confirmAction ? winningTeamLabel(confirmAction.match, confirmAction.winningTeam) : ""} as the winner of match #${confirmAction?.match.matchNumber ?? ""}? Standings and payments will recalculate.`
+            : confirmAction?.kind === "cancel"
+              ? `Cancel live match #${confirmAction.match.matchNumber} without payouts?`
+              : `Save ${confirmAction ? winningTeamLabel(confirmAction.match, confirmAction.winningTeam) : ""} as the winner of match #${confirmAction?.match.matchNumber ?? ""}? Standings and payments will recalculate.`
         }
         onCancel={() => setConfirmAction(null)}
         onConfirm={handleConfirm}
         open={confirmAction !== null}
-        title={confirmAction?.kind === "delete" ? "Delete this match?" : "Update match winner?"}
-        tone={confirmAction?.kind === "delete" ? "danger" : "primary"}
+        title={confirmAction?.kind === "delete" ? "Delete this match?" : confirmAction?.kind === "cancel" ? "Cancel live match?" : "Update match winner?"}
+        tone={confirmAction?.kind === "delete" || confirmAction?.kind === "cancel" ? "danger" : "primary"}
       />
     </>
   );

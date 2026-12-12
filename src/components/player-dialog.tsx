@@ -2,7 +2,8 @@
 
 import { Check, Trash2, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { playerFormSchema, type Player } from "@/lib/players";
+import Modal from "@/components/modal";
+import { getPlayerInitials, playerFormSchema, type Player } from "@/lib/players";
 
 export function PlayerFormDialog({
   editingPlayerId,
@@ -35,45 +36,49 @@ export function PlayerFormDialog({
   }
 
   return (
-    <div
-      className="modal-backdrop"
-      onPointerDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <section aria-labelledby="player-dialog-title" aria-modal="true" className="modal" role="dialog">
+    <Modal labelledBy="player-dialog-title" onClose={onClose}>
         <div className="modal-heading">
           <div>
-            <h2 id="player-dialog-title">{editingPlayerId ? "Edit player" : "Add a player"}</h2>
-            <p>Add someone to your badminton roster for session attendance and teams.</p>
+            <h2 id="player-dialog-title">{editingPlayerId ? "Edit player" : "New player"}</h2>
+            <p>{editingPlayerId ? "Rename them or set them inactive." : "They join your roster and can be picked for any session."}</p>
           </div>
           <button aria-label="Close dialog" className="icon-button" onClick={onClose} type="button">
             <X size={17} />
           </button>
         </div>
         <form onSubmit={handleSubmit}>
-          <div className="field">
-            <label htmlFor="player-name">Player name</label>
-            <input
-              autoFocus
-              autoComplete="off"
-              id="player-name"
-              maxLength={40}
-              onChange={(event) => setPlayerName(event.target.value)}
-              placeholder="Type a name"
-              value={playerName}
-            />
+          <div className="player-form-row">
+            <span aria-hidden="true" className="player-form-avatar">
+              {playerName.trim() ? getPlayerInitials(playerName.trim()) : "?"}
+            </span>
+            <div className="field">
+              <label htmlFor="player-name">Name</label>
+              <input
+                autoFocus
+                autoComplete="off"
+                id="player-name"
+                maxLength={40}
+                onChange={(event) => setPlayerName(event.target.value)}
+                placeholder="e.g. Arjun"
+                value={playerName}
+              />
+            </div>
           </div>
           {editingPlayerId && (
             <div className="field">
-              <label className="checkbox-inline" htmlFor="player-active">
+              <label className="switch-row" htmlFor="player-active">
+                <span>
+                  <strong>Active</strong>
+                  <small>Inactive players stay in history but aren&apos;t offered for new sessions.</small>
+                </span>
                 <input
                   checked={isActive}
+                  className="switch"
                   id="player-active"
                   onChange={(event) => setIsActive(event.target.checked)}
+                  role="switch"
                   type="checkbox"
                 />
-                <span>Active in roster</span>
               </label>
             </div>
           )}
@@ -85,8 +90,7 @@ export function PlayerFormDialog({
             </button>
           </div>
         </form>
-      </section>
-    </div>
+    </Modal>
   );
 }
 
@@ -104,13 +108,7 @@ export function DeletePlayerDialog({
   onConfirm: () => void;
 }) {
   return (
-    <div
-      className="modal-backdrop"
-      onPointerDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <section aria-labelledby="delete-player-title" aria-modal="true" className="modal" role="dialog">
+    <Modal labelledBy="delete-player-title" onClose={onClose}>
         <div className="modal-heading">
           <div>
             <h2 id="delete-player-title">Delete {player.name}?</h2>
@@ -128,7 +126,6 @@ export function DeletePlayerDialog({
             <Trash2 size={15} />Delete player
           </button>
         </div>
-      </section>
-    </div>
+    </Modal>
   );
 }

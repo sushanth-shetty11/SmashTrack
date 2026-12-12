@@ -7,6 +7,7 @@ const bettingPaymentSchema = z.object({
   fromPlayerId: z.string().uuid(),
   toPlayerId: z.string().uuid(),
   amountPaise: z.number().int().positive(),
+  settlementType: z.enum(["betting", "combined"]).optional(),
   createdAt: z.string().datetime({ offset: true }),
 }).refine((payment) => payment.fromPlayerId !== payment.toPlayerId, {
   message: "A player cannot pay themselves.",
@@ -45,6 +46,35 @@ export function getBettingBalances(matches: MatchRecord[], payments: BettingPaym
     }
   }
   for (const payment of payments) {
+    if (payment.settlementType === "combined") continue;
+    balances.set(payment.fromPlayerId, (balances.get(payment.fromPlayerId) ?? 0) + payment.amountPaise);
+    balances.set(payment.toPlayerId, (balances.get(payment.toPlayerId) ?? 0) - payment.amountPaise);
+  }
+  return balances;
+}
+
+/**
+ * Compute combined net balances across completed matches and unpaid court shares
+ * (applying betting settlements and combined settlements).
+ */
+export function getCombinedBalances(
+  sessions: BadmintonSession[],
+  matches: MatchRecord[],
+  payments: BettingPayment[] = [],
+): Map<string, number> {
+  const balances = getBettingBalances(matches, payments);
+  for (const obligation of getCourtObligations(sessions)) {
+    balances.set(
+      obligation.fromPlayerId,
+      (balances.get(obligation.fromPlayerId) ?? 0) - obligation.amountPaise,
+    );
+    balances.set(
+      obligation.toPlayerId,
+      (balances.get(obligation.toPlayerId) ?? 0) + obligation.amountPaise,
+    );
+  }
+  for (const payment of payments) {
+    if (payment.settlementType !== "combined") continue;
     balances.set(payment.fromPlayerId, (balances.get(payment.fromPlayerId) ?? 0) + payment.amountPaise);
     balances.set(payment.toPlayerId, (balances.get(payment.toPlayerId) ?? 0) - payment.amountPaise);
   }
@@ -64,9 +94,11 @@ export function getBalances(transactions: SuggestedPayment[]): Map<string, numbe
 }
 
 export function minimizeTransfers(balances: Map<string, number>): SuggestedPayment[] {
+  // Sort by player id so the result never depends on Map insertion order (stable across refreshes).
   const entries = [...balances.entries()]
     .filter(([, amount]) => amount !== 0)
-    .map(([playerId, amount]) => ({ playerId, amountPaise: amount }));
+    .map(([playerId, amount]) => ({ playerId, amountPaise: amount }))
+    .sort((a, b) => (a.playerId < b.playerId ? -1 : a.playerId > b.playerId ? 1 : 0));
   if (entries.length < 2) return [];
 
   // Deterministic greedy baseline guarantees fast completion and an upper bound for search.
@@ -145,6 +177,14 @@ export function minimizeTransfers(balances: Map<string, number>): SuggestedPayme
 
 export function getNetBettingSuggestions(matches: MatchRecord[], payments: BettingPayment[] = []) {
   return minimizeTransfers(getBettingBalances(matches, payments));
+}
+
+export function getCombinedSuggestions(
+  sessions: BadmintonSession[],
+  matches: MatchRecord[],
+  payments: BettingPayment[] = [],
+) {
+  return minimizeTransfers(getCombinedBalances(sessions, matches, payments));
 }
 
 export function getCourtSuggestions(sessions: BadmintonSession[]) {
@@ -227,4 +267,66 @@ export function filterSettlementsAfterSessionDeletion(
   }
 
   return { remainingPayments, removedSettlementIds };
+}
+
+/**
+ * Attribute group-level betting/combined settlement payments chronologically to individual
+ * sessions so the Settlement screen can display clean per-session breakdowns and Paid states.
+ */
+export function partitionSettlementsBySession(
+  sessions: readonly BadmintonSession[],
+  matches: readonly MatchRecord[],
+  payments: readonly BettingPayment[],
+): {
+  bySessionId: Map<string, BettingPayment[]>;
+  unallocatedPayments: BettingPayment[];
+} {
+  const bySessionId = new Map<string, BettingPayment[]>();
+  const orderedSessions = [...sessions]
+    .filter((session) => session.status !== "cancelled")
+    .sort((a, b) =>
+      `${a.sessionDate}T${a.startTime}`.localeCompare(`${b.sessionDate}T${b.startTime}`)
+      || a.createdAt.localeCompare(b.createdAt));
+
+  const sessionState = orderedSessions.map((session) => {
+    const sessionMatches = matches.filter((match) => match.sessionId === session.id);
+    return {
+      session,
+      betting: getBettingBalances(sessionMatches, []),
+      combined: getCombinedBalances([session], sessionMatches, []),
+    };
+  });
+
+  const orderedPayments = [...payments].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const unallocatedPayments: BettingPayment[] = [];
+
+  for (const payment of orderedPayments) {
+    const isCombined = payment.settlementType === "combined";
+    const pickSession = (requireCreatedAfter: boolean) => sessionState.find((state) => {
+      if (requireCreatedAfter && payment.createdAt < state.session.createdAt) return false;
+      const balances = isCombined ? state.combined : state.betting;
+      const fromBal = balances.get(payment.fromPlayerId) ?? 0;
+      const toBal = balances.get(payment.toPlayerId) ?? 0;
+      return fromBal < 0 && toBal > 0;
+    });
+
+    const target = pickSession(true) ?? pickSession(false);
+    if (!target) {
+      unallocatedPayments.push(payment);
+      continue;
+    }
+
+    const existing = bySessionId.get(target.session.id) ?? [];
+    existing.push(payment);
+    bySessionId.set(target.session.id, existing);
+
+    const applyToMap = (map: Map<string, number>) => {
+      map.set(payment.fromPlayerId, (map.get(payment.fromPlayerId) ?? 0) + payment.amountPaise);
+      map.set(payment.toPlayerId, (map.get(payment.toPlayerId) ?? 0) - payment.amountPaise);
+    };
+    applyToMap(target.betting);
+    applyToMap(target.combined);
+  }
+
+  return { bySessionId, unallocatedPayments };
 }

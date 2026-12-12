@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { playerFormSchema } from "@/lib/players";
+import type { Database } from "@/lib/supabase/database.types";
 import { apiError, mapPlayerRow, requireManageGroupContext } from "@/lib/supabase/repository";
 
 const updatePlayerSchema = playerFormSchema.partial().extend({
@@ -25,7 +26,7 @@ export async function PATCH(
   const auth = await requireManageGroupContext(parsed.data.groupId);
   if ("errorResponse" in auth) return auth.errorResponse;
 
-  const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  const updates: Database["public"]["Tables"]["players"]["Update"] = { updated_at: new Date().toISOString() };
   if (parsed.data.name !== undefined) updates.name = parsed.data.name;
   if (parsed.data.isActive !== undefined) updates.is_active = parsed.data.isActive;
 

@@ -1,13 +1,27 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
+import { haptic } from "@/lib/haptics";
+
+const TOAST_DURATION_MS = 3200;
+const TOAST_WITH_ACTION_MS = 6000;
 
 export type ToastTone = "success" | "error" | "info";
+
+export type ToastAction = { label: string; onClick: () => void };
+
+export type ToastOptions = {
+  /** A button on the toast, such as Undo. Tapping it also dismisses the toast. */
+  action?: ToastAction;
+  durationMs?: number;
+};
 
 export type ToastItem = {
   id: string;
   message: string;
   tone: ToastTone;
+  durationMs: number;
+  action?: ToastAction;
 };
 
 export function useToast() {
@@ -23,13 +37,15 @@ export function useToast() {
     setToasts((current) => current.filter((item) => item.id !== id));
   }, []);
 
-  const showToast = useCallback((message: string, tone: ToastTone = "success") => {
+  const showToast = useCallback((message: string, tone: ToastTone = "success", options?: ToastOptions) => {
+    if (tone === "error") haptic("error");
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setToasts((current) => [...current.slice(-2), { id, message, tone }]);
+    const durationMs = options?.durationMs ?? (options?.action ? TOAST_WITH_ACTION_MS : TOAST_DURATION_MS);
+    setToasts((current) => [...current.slice(-2), { id, message, tone, durationMs, action: options?.action }]);
     const timer = setTimeout(() => {
       timersRef.current.delete(id);
       setToasts((current) => current.filter((item) => item.id !== id));
-    }, 3200);
+    }, durationMs);
     timersRef.current.set(id, timer);
   }, []);
 

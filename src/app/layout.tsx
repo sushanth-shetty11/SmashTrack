@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Barlow_Condensed, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import Script from "next/script";
 import PwaRegister from "@/components/pwa-register";
 import "./globals.css";
 
@@ -56,8 +57,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html
       lang="en"
       className={`${displayFont.variable} ${bodyFont.variable} ${monoFont.variable} h-full antialiased`}
+      suppressHydrationWarning
     >
       <body className="min-h-full flex flex-col">
+        {/* Sets the saved (or system) theme before first paint so dark mode never flashes light. */}
+        <Script id="theme-boot" strategy="beforeInteractive">
+          {`try{var t=localStorage.getItem("smashtrack:theme");if(!t&&matchMedia("(prefers-color-scheme: dark)").matches)t="dark";if(t==="dark")document.documentElement.dataset.theme="dark"}catch(e){}`}
+        </Script>
         <PwaRegister />
         {children}
       </body>

@@ -235,7 +235,12 @@ export default function AuthScreen({
         }
       }
     } catch {
-      setError("Could not reach the authentication service. Please check your connection and try again.");
+      const offline = typeof navigator !== "undefined" && !navigator.onLine;
+      setError(
+        offline
+          ? "No internet connection. Reconnect and try again."
+          : "Could not reach the authentication server or database. Make sure the backend is running and try again.",
+      );
     } finally {
       submittingRef.current = false;
       setBusy(false);

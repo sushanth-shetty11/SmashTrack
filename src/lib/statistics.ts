@@ -2,6 +2,13 @@ import { splitCourtCost, type BadmintonSession } from "@/lib/finance";
 import { calculateBettingTransactions, type MatchRecord } from "@/lib/matches";
 import { getBettingBalances, type BettingPayment } from "@/lib/settlement";
 
+export type PlayerComboRecord = {
+  playerId: string;
+  matches: number;
+  wins: number;
+  losses: number;
+};
+
 export type PlayerStatistics = {
   matchesPlayed: number;
   wins: number;
@@ -11,6 +18,8 @@ export type PlayerStatistics = {
   bettingLostPaise: number;
   netBettingPaise: number;
   courtBalancePaise: number;
+  playedWith: PlayerComboRecord[];
+  playedAgainst: PlayerComboRecord[];
 };
 
 export type SessionMvpEntry = {
@@ -71,6 +80,36 @@ export function calculatePlayerStatistics(
     return balance - Math.max(0, (shares[playerId] ?? 0) - paid);
   }, 0);
 
+  const partnerStats = new Map<string, { matches: number; wins: number; losses: number }>();
+  const opponentStats = new Map<string, { matches: number; wins: number; losses: number }>();
+  for (const match of playerMatches) {
+    const isTeamA = match.teamAPlayerIds.includes(playerId);
+    const isWin = (match.winningTeam === "A" && isTeamA) || (match.winningTeam === "B" && !isTeamA);
+    const teammates = (isTeamA ? match.teamAPlayerIds : match.teamBPlayerIds).filter((id) => id !== playerId);
+    const opponents = isTeamA ? match.teamBPlayerIds : match.teamAPlayerIds;
+
+    for (const teammateId of teammates) {
+      const entry = partnerStats.get(teammateId) ?? { matches: 0, wins: 0, losses: 0 };
+      entry.matches += 1;
+      if (isWin) entry.wins += 1;
+      else entry.losses += 1;
+      partnerStats.set(teammateId, entry);
+    }
+
+    for (const opponentId of opponents) {
+      const entry = opponentStats.get(opponentId) ?? { matches: 0, wins: 0, losses: 0 };
+      entry.matches += 1;
+      if (isWin) entry.wins += 1;
+      else entry.losses += 1;
+      opponentStats.set(opponentId, entry);
+    }
+  }
+
+  const toSortedCombos = (map: Map<string, { matches: number; wins: number; losses: number }>): PlayerComboRecord[] =>
+    [...map.entries()]
+      .map(([otherId, stat]) => ({ playerId: otherId, ...stat }))
+      .sort((a, b) => b.matches - a.matches || b.wins - a.wins);
+
   return {
     matchesPlayed: playerMatches.length,
     wins,
@@ -80,6 +119,8 @@ export function calculatePlayerStatistics(
     bettingLostPaise,
     netBettingPaise: getBettingBalances(matches, bettingPayments).get(playerId) ?? 0,
     courtBalancePaise,
+    playedWith: toSortedCombos(partnerStats),
+    playedAgainst: toSortedCombos(opponentStats),
   };
 }
 
@@ -236,4 +277,62 @@ export function calculateSessionMvp(
     leaderboard,
     explanation,
   };
+}
+
+export type HeadToHead = {
+  matches: number;
+  winsA: number;
+  winsB: number;
+  /** Points scored by A minus points scored by B, across matches that recorded game scores. */
+  pointDiffA: number;
+  /** Net betting for A against B in paise: positive means A is ahead. */
+  netBettingAPaise: number;
+  /** Results for A in the last five meetings, oldest first. */
+  lastFiveA: Array<"W" | "L">;
+};
+
+function sortedCompleted(matches: readonly MatchRecord[]): MatchRecord[] {
+  return matches
+    .filter((match) => match.status === "completed" && match.winningTeam !== null)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.matchNumber - b.matchNumber);
+}
+
+/** Record of two players when they were on opposite teams (completed matches only). */
+export function getHeadToHead(matches: readonly MatchRecord[], playerA: string, playerB: string): HeadToHead {
+  const result: HeadToHead = { matches: 0, winsA: 0, winsB: 0, pointDiffA: 0, netBettingAPaise: 0, lastFiveA: [] };
+  const results: Array<"W" | "L"> = [];
+
+  for (const match of sortedCompleted(matches)) {
+    const aOnA = match.teamAPlayerIds.includes(playerA);
+    const aOnB = match.teamBPlayerIds.includes(playerA);
+    const bOnA = match.teamAPlayerIds.includes(playerB);
+    const bOnB = match.teamBPlayerIds.includes(playerB);
+    if (!((aOnA && bOnB) || (aOnB && bOnA))) continue;
+
+    const aWon = (aOnA && match.winningTeam === "A") || (aOnB && match.winningTeam === "B");
+    const stake = match.bettingPairs[0]?.amountPaise ?? 0;
+    result.matches += 1;
+    if (aWon) result.winsA += 1; else result.winsB += 1;
+    result.netBettingAPaise += aWon ? stake : -stake;
+    results.push(aWon ? "W" : "L");
+
+    for (const game of match.gameScores ?? []) {
+      result.pointDiffA += aOnA ? game.teamAPoints - game.teamBPoints : game.teamBPoints - game.teamAPoints;
+    }
+  }
+
+  result.lastFiveA = results.slice(-5);
+  return result;
+}
+
+/** A player's last `count` results, oldest first, for form dots. */
+export function getRecentForm(matches: readonly MatchRecord[], playerId: string, count = 5): Array<"W" | "L"> {
+  const form: Array<"W" | "L"> = [];
+  for (const match of sortedCompleted(matches)) {
+    const onA = match.teamAPlayerIds.includes(playerId);
+    const onB = match.teamBPlayerIds.includes(playerId);
+    if (!onA && !onB) continue;
+    form.push((onA && match.winningTeam === "A") || (onB && match.winningTeam === "B") ? "W" : "L");
+  }
+  return form.slice(-count);
 }

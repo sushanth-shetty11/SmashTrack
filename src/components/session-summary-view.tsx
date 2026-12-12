@@ -1,19 +1,23 @@
 "use client";
 
-import { ArrowRight, Award, Check, Copy, Trash2 } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { Check, Copy, Crown, Share2, Trash2 } from "lucide-react";
+import { motion } from "motion/react";
+import { useMemo, useState } from "react";
+import SettlementTransferRow from "@/components/settlement-transfer-row";
 import {
   formatPaise,
   formatSessionDate,
   splitCourtCost,
   type BadmintonSession,
 } from "@/lib/finance";
-import { calculateBettingTransactions, formatPairNames, type MatchRecord } from "@/lib/matches";
+import { calculateBettingTransactions, formatPairNames, getMatchFormat, getMatchStakePerPlayerPaise, type MatchRecord } from "@/lib/matches";
 import type { Player } from "@/lib/players";
 import {
-  getCourtPaidByPlayer,
+  getBettingBalances,
+  getCombinedSuggestions,
   getCourtSuggestions,
   getNetBettingSuggestions,
+  type BettingPayment,
 } from "@/lib/settlement";
 import { calculateSessionMvp, summarizeMatchBetting } from "@/lib/statistics";
 
@@ -27,6 +31,8 @@ export function SummaryMatchCard({
   const transactions = calculateBettingTransactions(match);
   const pairA = formatPairNames(match.teamAPlayerIds, playerName);
   const pairB = formatPairNames(match.teamBPlayerIds, playerName);
+  const format = getMatchFormat(match);
+  const stake = getMatchStakePerPlayerPaise(match);
   const resultLabel = match.status === "in_progress"
     ? "In progress"
     : match.status === "abandoned"
@@ -36,16 +42,13 @@ export function SummaryMatchCard({
   return (
     <details className="workflow-match-summary">
       <summary>
-        <strong>Match {match.matchNumber}</strong>
+        <strong>Match #{match.matchNumber} · {format}</strong>
         <span className={match.status === "completed" ? `summary-match-winner winner-${match.winningTeam?.toLowerCase()}` : ""}>
           {resultLabel}
         </span>
       </summary>
       <div className="workflow-match-summary-body">
-        <p>{pairA} vs {pairB}</p>
-        {match.bettingPairs.map((pair) => (
-          <p key={pair.id}>{playerName(pair.playerAId)} vs {playerName(pair.playerBId)} · {formatPaise(pair.amountPaise)}</p>
-        ))}
+        <p>{pairA} vs {pairB} · {formatPaise(stake)}/player</p>
         {transactions.map((transaction) => (
           <p className="transaction-detail" key={`${transaction.fromPlayerId}-${transaction.toPlayerId}`}>
             {playerName(transaction.fromPlayerId)} → {playerName(transaction.toPlayerId)} · {formatPaise(transaction.amountPaise)}
@@ -56,62 +59,44 @@ export function SummaryMatchCard({
   );
 }
 
-function SuggestedTransfers({
-  title,
-  payments,
-  playerName,
-}: {
-  title: string;
-  payments: Array<{ fromPlayerId: string; toPlayerId: string; amountPaise: number }>;
-  playerName: (id: string) => string;
-}) {
-  if (payments.length === 0) return null;
-  return (
-    <div className="summary-suggestions">
-      <div className="summary-suggestions-heading">
-        <strong>{title}</strong>
-        <span>Suggested · not paid</span>
-      </div>
-      {payments.map((payment) => (
-        <div className="summary-transfer-row" key={`${payment.fromPlayerId}-${payment.toPlayerId}`}>
-          <strong>{playerName(payment.fromPlayerId)}</strong>
-          <span aria-label={`${playerName(payment.fromPlayerId)} pays ${playerName(payment.toPlayerId)}`} className="transfer-arrow" role="img">
-            <ArrowRight aria-hidden="true" size={14} />
-          </span>
-          <strong>{playerName(payment.toPlayerId)}</strong>
-          <b>{formatPaise(payment.amountPaise)}</b>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 export default function SessionSummaryView({
   session,
   players,
   matches,
-  footer,
+  bettingPayments = [],
   canDeleteSummary = false,
+  canManage = false,
   onCopyCode,
   onDeleteSummary,
+  onRecordCourtPayment,
+  onUndoCourtPayment,
+  onRecordSettlement,
+  onUndoSettlement,
 }: {
   session: BadmintonSession;
   players: Player[];
   matches: MatchRecord[];
-  footer?: ReactNode;
+  bettingPayments?: BettingPayment[];
   canDeleteSummary?: boolean;
+  canManage?: boolean;
   onCopyCode?: (code: string) => void;
   onDeleteSummary?: () => void;
+  onRecordCourtPayment?: (sessionId: string, fromPlayerId: string, amountPaise: number) => boolean | Promise<boolean>;
+  onUndoCourtPayment?: (sessionId: string, paymentId: string) => boolean | Promise<boolean>;
+  onRecordSettlement?: (fromPlayerId: string, toPlayerId: string, amountPaise: number, settlementType: "betting" | "combined") => boolean | Promise<boolean>;
+  onUndoSettlement?: (settlementId: string) => boolean | Promise<boolean>;
 }) {
   const [copiedCode, setCopiedCode] = useState(false);
+  // Court fees stay separate by default; toggle ON to see combined "who pays whom".
+  const [includeCourtFees, setIncludeCourtFees] = useState(false);
 
   const playerMap = useMemo(
-    () => new Map(players.map((player) => [player.id, player.name])),
+    () => new Map(players.map((player) => [player.id, player])),
     [players],
   );
 
   function playerName(id: string) {
-    return playerMap.get(id) ?? "Removed player";
+    return playerMap.get(id)?.name ?? "Removed player";
   }
 
   const orderedMatches = useMemo(
@@ -124,15 +109,8 @@ export default function SessionSummaryView({
     [orderedMatches],
   );
 
-  const attendingPlayers = useMemo(
-    () => session.playerIds
-      .map((id) => players.find((player) => player.id === id))
-      .filter((player): player is Player => Boolean(player)),
-    [players, session.playerIds],
-  );
-
   const mvpResult = useMemo(
-    () => calculateSessionMvp(session.playerIds, orderedMatches, (id) => playerMap.get(id) ?? "Removed player"),
+    () => calculateSessionMvp(session.playerIds, orderedMatches, (id) => playerMap.get(id)?.name ?? "Removed player"),
     [orderedMatches, playerMap, session.playerIds],
   );
 
@@ -141,10 +119,29 @@ export default function SessionSummaryView({
     () => (session.playerIds.length > 0 ? splitCourtCost(session.courtCostPaise, session.playerIds) : {}),
     [session.courtCostPaise, session.playerIds],
   );
-  const courtSuggestions = useMemo(() => getCourtSuggestions([session]), [session]);
+
+  // Scope settlements to players participating in this session so summary split shows clean per-session status.
+  const sessionParticipantSet = useMemo(() => new Set(session.playerIds), [session.playerIds]);
+  const sessionScopedPayments = useMemo(
+    () => bettingPayments.filter(
+      (payment) => sessionParticipantSet.has(payment.fromPlayerId) && sessionParticipantSet.has(payment.toPlayerId),
+    ),
+    [bettingPayments, sessionParticipantSet],
+  );
+
   const bettingSuggestions = useMemo(
-    () => getNetBettingSuggestions(orderedMatches),
-    [orderedMatches],
+    () => getNetBettingSuggestions(orderedMatches, sessionScopedPayments),
+    [orderedMatches, sessionScopedPayments],
+  );
+  const courtSuggestions = useMemo(() => getCourtSuggestions([session]), [session]);
+  const combinedSuggestions = useMemo(
+    () => getCombinedSuggestions(session.status === "cancelled" ? [] : [session], orderedMatches, sessionScopedPayments),
+    [orderedMatches, session, sessionScopedPayments],
+  );
+
+  const sessionBettingBalances = useMemo(
+    () => getBettingBalances(orderedMatches, sessionScopedPayments),
+    [orderedMatches, sessionScopedPayments],
   );
 
   async function handleCopySummaryCode() {
@@ -159,154 +156,253 @@ export default function SessionSummaryView({
     }
   }
 
-  const statusLabel = session.status === "completed"
-    ? "Completed"
-    : session.status === "active"
-      ? "Live"
-      : session.status === "cancelled"
-        ? "Cancelled"
-        : "Scheduled";
+  async function handleShareSplit() {
+    const activeRows = includeCourtFees ? combinedSuggestions : bettingSuggestions;
+    const header = `${session.name} (${formatSessionDate(session.sessionDate)})`;
+    const lines = [
+      header,
+      `Matches: ${completedMatchCount} · Court: ${formatPaise(session.courtCostPaise)}`,
+      "",
+      includeCourtFees ? "Combined split (Bets + Court):" : "Match bets split:",
+      ...(activeRows.length > 0
+        ? activeRows.map((p) => `• ${playerName(p.fromPlayerId)} → ${playerName(p.toPlayerId)}: ${formatPaise(p.amountPaise)}`)
+        : ["• All settled"]),
+    ];
+    if (!includeCourtFees && courtSuggestions.length > 0) {
+      lines.push("", `Court shares (${playerName(session.bookedByPlayerId)}):`);
+      for (const p of courtSuggestions) {
+        lines.push(`• ${playerName(p.fromPlayerId)} → ${playerName(p.toPlayerId)}: ${formatPaise(p.amountPaise)}`);
+      }
+    }
+    const text = lines.join("\n");
+    try {
+      if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+        await navigator.share({ title: header, text });
+        return;
+      }
+    } catch {
+      // Fallback to clipboard if share sheet is dismissed
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      onCopyCode?.("Split copied");
+    } catch {
+      // Ignore clipboard failure
+    }
+  }
+
+  const activeCombinedRecorded = sessionScopedPayments.filter((p) => p.settlementType === "combined");
+  const activeBettingRecorded = sessionScopedPayments.filter((p) => p.settlementType !== "combined");
+  // A three-way "MVP" says nothing, so badges only show for a clear winner or a pair.
+  const mvpIds = new Set(mvpResult.winners.length <= 2 ? mvpResult.winners.map((winner) => winner.playerId) : []);
+  const perPlayerCourt = courtShares[session.bookedByPlayerId] ?? 0;
+  const isCancelled = session.status === "cancelled";
+
+  type Row = { key: string; from: string; to: string; amount: number; onPay?: () => void; paymentId?: string; onUndo?: () => void };
+  function transferList(pending: Row[], paid: Row[], emptyText: string) {
+    if (pending.length === 0 && paid.length === 0) {
+      return <div className="settled-note"><Check size={14} />{emptyText}</div>;
+    }
+    return (
+      <div className="split-transfer-list">
+        {pending.map((row) => (
+          <SettlementTransferRow
+            amountPaise={row.amount}
+            canManage={canManage && Boolean(row.onPay)}
+            fromName={playerName(row.from)}
+            key={row.key}
+            onMarkPaid={row.onPay}
+            toName={playerName(row.to)}
+          />
+        ))}
+        {paid.map((row) => (
+          <SettlementTransferRow
+            amountPaise={row.amount}
+            canManage={canManage && Boolean(row.onUndo)}
+            fromName={playerName(row.from)}
+            isPaid
+            key={row.key}
+            onUndo={row.onUndo}
+            toName={playerName(row.to)}
+          />
+        ))}
+      </div>
+    );
+  }
+
+  const bettingPending: Row[] = bettingSuggestions.map((p) => ({
+    key: `${p.fromPlayerId}-${p.toPlayerId}`,
+    from: p.fromPlayerId,
+    to: p.toPlayerId,
+    amount: p.amountPaise,
+    onPay: onRecordSettlement ? () => void onRecordSettlement(p.fromPlayerId, p.toPlayerId, p.amountPaise, "betting") : undefined,
+  }));
+  const bettingPaid: Row[] = activeBettingRecorded.map((p) => ({
+    key: p.id,
+    from: p.fromPlayerId,
+    to: p.toPlayerId,
+    amount: p.amountPaise,
+    onUndo: onUndoSettlement ? () => void onUndoSettlement(p.id) : undefined,
+  }));
+  const courtPending: Row[] = courtSuggestions.map((p) => ({
+    key: `${p.fromPlayerId}-${p.toPlayerId}`,
+    from: p.fromPlayerId,
+    to: p.toPlayerId,
+    amount: p.amountPaise,
+    onPay: onRecordCourtPayment ? () => void onRecordCourtPayment(session.id, p.fromPlayerId, p.amountPaise) : undefined,
+  }));
+  const courtPaid: Row[] = session.courtPayments.map((p) => ({
+    key: p.id,
+    from: p.fromPlayerId,
+    to: p.toPlayerId,
+    amount: p.amountPaise,
+    onUndo: onUndoCourtPayment ? () => void onUndoCourtPayment(session.id, p.id) : undefined,
+  }));
+  const combinedPending: Row[] = combinedSuggestions.map((p) => ({
+    key: `${p.fromPlayerId}-${p.toPlayerId}`,
+    from: p.fromPlayerId,
+    to: p.toPlayerId,
+    amount: p.amountPaise,
+    onPay: onRecordSettlement ? () => void onRecordSettlement(p.fromPlayerId, p.toPlayerId, p.amountPaise, "combined") : undefined,
+  }));
+  const combinedPaid: Row[] = activeCombinedRecorded.map((p) => ({
+    key: p.id,
+    from: p.fromPlayerId,
+    to: p.toPlayerId,
+    amount: p.amountPaise,
+    onUndo: onUndoSettlement ? () => void onUndoSettlement(p.id) : undefined,
+  }));
+
+  const showCombined = includeCourtFees && !isCancelled;
+  const pendingCount = showCombined ? combinedPending.length : bettingPending.length + (isCancelled ? 0 : courtPending.length);
+  const paidCount = showCombined ? combinedPaid.length : bettingPaid.length + (isCancelled ? 0 : courtPaid.length);
 
   return (
-    <section className="workflow-panel session-summary-panel">
-      <div className="workflow-panel-heading">
-        <div>
-          <p className="eyebrow">SESSION SUMMARY</p>
-          <h2>{session.name}</h2>
-          <p>{formatSessionDate(session.sessionDate)} · {session.startTime}–{session.endTime} · {completedMatchCount} match{completedMatchCount === 1 ? "" : "es"} · {session.playerIds.length} players</p>
-        </div>
-        <span className={`session-status status-${session.status}`}>{statusLabel}</span>
-      </div>
-
-      {session.summaryCode && (
-        <div className="summary-share-bar">
+    <section className="workflow-panel session-summary-panel ss">
+      <header className="ss-hero">
+        <div className="ss-hero-top">
           <div>
-            <strong>Summary code</strong>
-            <span>Use on the sign-in screen to view this summary.</span>
-          </div>
-          <div className="summary-share-controls">
-            <code className="invite-code-pill">{session.summaryCode}</code>
-            <button className="button button-secondary" onClick={handleCopySummaryCode} type="button">
-              {copiedCode ? <Check size={14} /> : <Copy size={14} />}
-              {copiedCode ? "Copied" : "Copy"}
-            </button>
+            <h2>{session.name}</h2>
+            <p>{formatSessionDate(session.sessionDate)} · {session.startTime}–{session.endTime}</p>
           </div>
         </div>
-      )}
+        <dl className="ss-stats">
+          <div><dt>Matches</dt><dd>{completedMatchCount}</dd></div>
+          <div><dt>Players</dt><dd>{session.playerIds.length}</dd></div>
+          <div><dt>Court</dt><dd>{formatPaise(session.courtCostPaise)}</dd></div>
+        </dl>
+        {session.summaryCode && (
+          <button className="ss-code" onClick={handleCopySummaryCode} title="Copy the read-only summary code" type="button">
+            <span>Share code</span>
+            <code>{session.summaryCode}</code>
+            {copiedCode ? <Check size={14} /> : <Copy size={14} />}
+          </button>
+        )}
+      </header>
 
-      <section className={`summary-mvp-card${mvpResult.winners.length > 0 ? " has-mvp" : ""}`}>
-        <div className="summary-mvp-head">
-          <span className="summary-mvp-badge">
-            <Award size={15} />
-            {mvpResult.winners.length > 1 ? "Shared Session MVP" : "Session MVP"}
+      <section className="ss-block" aria-label="Standings">
+        <div className="ss-block-head">
+          <h3>Standings</h3>
+          <span>
+            {mvpResult.winners.length === 0
+              ? `MVP needs ${mvpResult.eligibleMinimumMatches}+ matches`
+              : mvpIds.size === 0 ? "Too close for an MVP" : "Ranked by win rate"}
           </span>
         </div>
-        {mvpResult.winners.length > 0 ? (
-          <div className="summary-mvp-winners">
-            {mvpResult.winners.map((winner) => (
-              <div className="summary-mvp-winner-row" key={winner.playerId}>
-                <strong>{winner.name}</strong>
-                <span>{winner.wins}W–{winner.losses}L · {winner.winPercentage.toFixed(0)}% win rate · {winner.matchesPlayed} played</span>
-              </div>
+        <ol className="ss-standings">
+          {mvpResult.leaderboard.map((entry, index) => {
+            const net = bettingStats.netBalances.get(entry.playerId) ?? 0;
+            return (
+              <li className={mvpIds.has(entry.playerId) ? "is-mvp" : ""} key={entry.playerId}>
+                <span className="ss-rank">{index + 1}</span>
+                <span className="ss-player">
+                  <strong>
+                    {entry.name}
+                    {mvpIds.has(entry.playerId) && <em className="ss-mvp"><Crown size={11} />MVP</em>}
+                  </strong>
+                  <small>{entry.matchesPlayed} played · {entry.wins}W–{entry.matchesPlayed - entry.wins}L</small>
+                </span>
+                <b className={`ss-net ${net > 0 ? "is-getting" : net < 0 ? "is-giving" : ""}`}>
+                  {net > 0 ? "+" : net < 0 ? "-" : ""}{formatPaise(Math.abs(net))}
+                </b>
+              </li>
+            );
+          })}
+        </ol>
+      </section>
+
+      <section className="ss-block" aria-label="Settle up">
+        <div className="ss-block-head">
+          <h3>Settle up</h3>
+          <button className="flat-text-action share-split-btn" onClick={() => void handleShareSplit()} type="button">
+            <Share2 size={13} />Share
+          </button>
+        </div>
+
+        {!isCancelled && (
+          <div className="split-mode-segmented" role="tablist" aria-label="Split calculation mode">
+            {([false, true] as const).map((combined) => (
+              <button
+                aria-selected={includeCourtFees === combined}
+                className={`split-mode-btn${includeCourtFees === combined ? " is-active" : ""}`}
+                key={String(combined)}
+                onClick={() => setIncludeCourtFees(combined)}
+                role="tab"
+                type="button"
+              >
+                {includeCourtFees === combined && (
+                  <motion.span
+                    className="split-mode-pill"
+                    layoutId={`summary-split-${session.id}`}
+                    transition={{ damping: 30, stiffness: 420, type: "spring" }}
+                  />
+                )}
+                <span>{combined ? "Combined" : "Separate"}</span>
+              </button>
             ))}
           </div>
+        )}
+
+        <p className="ss-note">
+          {paidCount + pendingCount === 0
+            ? "Nothing to settle."
+            : `${paidCount} of ${paidCount + pendingCount} paid`}
+          {!isCancelled && ` · Court ${formatPaise(session.courtCostPaise)} (${formatPaise(perPlayerCourt)} each) paid by ${playerName(session.bookedByPlayerId)}`}
+        </p>
+
+        {showCombined ? (
+          transferList(combinedPending, combinedPaid, "Everything is settled.")
         ) : (
-          <div className="summary-mvp-pending">
-            <strong>MVP not decided – insufficient matches</strong>
-            <span>Needs at least {mvpResult.eligibleMinimumMatches} completed matches by a player.</span>
-          </div>
+          <>
+            <h4 className="ss-sub">Match bets</h4>
+            {transferList(
+              bettingPending,
+              bettingPaid,
+              [...sessionBettingBalances.values()].every((v) => v === 0) ? "All match bets settled." : "No transfers needed.",
+            )}
+            {!isCancelled && (
+              <>
+                <h4 className="ss-sub">Court fee</h4>
+                {transferList(courtPending, courtPaid, "No court fees owed.")}
+              </>
+            )}
+          </>
         )}
       </section>
 
-      <div className="summary-match-list">
-        <h3>Matches</h3>
+      <details className="summary-match-list ss-block">
+        <summary><h3>Matches played ({orderedMatches.length})</h3></summary>
         {orderedMatches.length === 0 ? (
           <p className="summary-empty">No matches were played in this session.</p>
         ) : (
           orderedMatches.map((match) => <SummaryMatchCard key={match.id} match={match} playerName={playerName} />)
         )}
-      </div>
+      </details>
 
-      <section className="summary-player-results">
-        <div className="summary-section-heading">
-          <h3>Player standings</h3>
-          <span>Completed matches in this session</span>
-        </div>
-        <div className="summary-result-header">
-          <span>Player</span>
-          <span>Played</span>
-          <span>W–L</span>
-          <span>Win %</span>
-        </div>
-        {mvpResult.leaderboard.map((entry) => (
-          <div className="summary-result-row" key={entry.playerId}>
-            <strong>{entry.name}</strong>
-            <span>{entry.matchesPlayed}</span>
-            <span>{entry.wins}–{entry.losses}</span>
-            <b>{entry.matchesPlayed > 0 ? `${entry.winPercentage.toFixed(0)}%` : "—"}</b>
-          </div>
-        ))}
-      </section>
-
-      <div className="summary-ledger-grid">
-        <section>
-          <div className="summary-section-heading">
-            <h3>Match balances</h3>
-            <span>Separate from court expenses</span>
-          </div>
-          {attendingPlayers.map((player) => {
-            const wonPaise = bettingStats.wonByPlayer.get(player.id) ?? 0;
-            const lostPaise = bettingStats.lostByPlayer.get(player.id) ?? 0;
-            const net = bettingStats.netBalances.get(player.id) ?? 0;
-            return (
-              <div className="summary-balance-row" key={player.id}>
-                <span>{player.name}</span>
-                <small>Won {formatPaise(wonPaise)} · Lost {formatPaise(lostPaise)}</small>
-                <strong className={net > 0 ? "receivable" : net < 0 ? "payable" : ""}>
-                  {net > 0 ? "To receive " : net < 0 ? "To pay " : "Settled "}
-                  {formatPaise(Math.abs(net))}
-                </strong>
-              </div>
-            );
-          })}
-          <SuggestedTransfers title="Suggested match payments" payments={bettingSuggestions} playerName={playerName} />
-        </section>
-
-        <section>
-          <div className="summary-section-heading">
-            <h3>Court expenses</h3>
-            <span>
-              {session.status === "cancelled"
-                ? "Cancelled · no court charges"
-                : `${formatPaise(session.courtCostPaise)} booked by ${playerName(session.bookedByPlayerId)}`}
-            </span>
-          </div>
-          {session.status !== "cancelled" && session.playerIds.map((playerId) => {
-            const share = courtShares[playerId] ?? 0;
-            const isBooker = playerId === session.bookedByPlayerId;
-            const paid = isBooker ? share : getCourtPaidByPlayer(session, playerId);
-            const due = isBooker ? 0 : Math.max(0, share - paid);
-            return (
-              <div className="summary-balance-row" key={playerId}>
-                <span>{playerName(playerId)}</span>
-                <small>Share {formatPaise(share)} · paid {formatPaise(paid)}{isBooker ? " upfront" : ""}</small>
-                <strong className={due > 0 ? "payable" : "receivable"}>{due > 0 ? `To pay ${formatPaise(due)}` : "Settled"}</strong>
-              </div>
-            );
-          })}
-          <SuggestedTransfers title="Court reimbursements" payments={courtSuggestions} playerName={playerName} />
-        </section>
-      </div>
-
-      {(footer || (canDeleteSummary && onDeleteSummary)) && (
-        <div className={`workflow-actions${footer && canDeleteSummary && onDeleteSummary ? " split-actions" : ""}`}>
-          {footer}
-          {canDeleteSummary && onDeleteSummary && (
-            <button className="button button-secondary delete-player-confirm" onClick={onDeleteSummary} type="button">
-              <Trash2 size={14} />Delete summary
-            </button>
-          )}
-        </div>
+      {canDeleteSummary && onDeleteSummary && (
+        <button className="ss-delete" onClick={onDeleteSummary} type="button">
+          <Trash2 size={14} />Delete this summary
+        </button>
       )}
     </section>
   );

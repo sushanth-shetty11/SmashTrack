@@ -38,13 +38,25 @@ export async function POST(request: Request) {
       ...(session.summaryCode ? { summary_code: session.summaryCode } : {}),
       players_confirmed: session.playersConfirmed,
       workflow_step: session.workflowStep,
+      last_match_format: session.lastMatchFormat ?? "2v2",
       draft_team_a_player_ids: session.draftTeamAPlayerIds,
       draft_team_b_player_ids: session.draftTeamBPlayerIds,
       draft_betting_pairs: session.draftBettingPairs,
     });
 
   if (insertError) {
-    return apiError(insertError.message);
+    // A retried request (same client-generated id) must succeed, and still finish the attendee upsert below.
+    if (insertError.code === "23505") {
+      const { data: existing } = await auth.supabase
+        .from("sessions")
+        .select("id")
+        .eq("group_id", groupId)
+        .eq("id", session.id)
+        .maybeSingle();
+      if (!existing) return apiError(insertError.message, 409);
+    } else {
+      return apiError(insertError.message);
+    }
   }
 
   const additionalAttendees = session.playerIds.filter((id) => id !== session.bookedByPlayerId);

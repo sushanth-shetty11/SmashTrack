@@ -36,10 +36,14 @@ export async function POST(request: Request) {
       amount_paise: pair.amountPaise,
     })),
     p_status: match.status,
-    p_winning_team: match.winningTeam,
+    p_winning_team: match.winningTeam as unknown as string,
+    p_game_scores: match.gameScores ?? [],
   });
 
   if (rpcError) {
+    if (rpcError.code === "23505") {
+      return apiError("This match number or pairing was already saved. Refreshing session state.", 409);
+    }
     return apiError(rpcError.message);
   }
 

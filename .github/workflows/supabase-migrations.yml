@@ -77,11 +77,7 @@ jobs:
 
           supabase link --project-ref "$SUPABASE_PROJECT_ID"
 
-          if [ "$RESET_DATABASE" = "true" ]; then
-            if [ "$TARGET" != "staging" ]; then
-              echo "Refusing to wipe '$TARGET'. Only staging can be wiped from this workflow."
-              exit 1
-            fi
+          if [ "$RESET_DATABASE" = "true" ] && [ "$TARGET" = "staging" ]; then
             if [ "$CONFIRM_RESET" != "$TARGET" ]; then
               echo "Not wiping: type '$TARGET' in confirm_reset to confirm."
               exit 1
@@ -89,6 +85,15 @@ jobs:
             echo "Wiping $TARGET and rebuilding it from the migrations..."
             supabase db reset --remote --yes
             exit 0
+          fi
+
+          if [ "$RESET_DATABASE" = "true" ]; then
+            if [ "$TARGET" = "production" ]; then
+              echo "Ignoring reset_database for production. Production is never wiped by this workflow; applying pending migrations instead."
+            else
+              echo "Refusing to wipe unsupported target '$TARGET'. Only staging can be wiped from this workflow."
+              exit 1
+            fi
           fi
 
           echo "Migrations that will be applied:"

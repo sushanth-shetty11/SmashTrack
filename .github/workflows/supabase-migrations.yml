@@ -26,9 +26,12 @@ on:
         type: boolean
         default: false
       confirm_reset:
-        description: "To wipe, type the target name again (staging)"
-        type: string
-        default: ""
+        description: "Select staging to confirm the one-time wipe"
+        type: choice
+        options:
+          - do-not-wipe
+          - staging
+        default: do-not-wipe
 
 concurrency:
   group: supabase-migrations-${{ github.event_name == 'workflow_dispatch' && inputs.target || 'staging' }}

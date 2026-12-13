@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Barlow_Condensed, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import Script from "next/script";
+import HapticsProvider from "@/components/haptics-provider";
 import PwaRegister from "@/components/pwa-register";
 import "./globals.css";
 
@@ -64,7 +65,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <Script id="theme-boot" strategy="beforeInteractive">
           {`try{var t=localStorage.getItem("smashtrack:theme");if(!t&&matchMedia("(prefers-color-scheme: dark)").matches)t="dark";if(t==="dark")document.documentElement.dataset.theme="dark"}catch(e){}`}
         </Script>
+        {/* The install prompt fires once, early; keep it so an Install button can use it any time later. */}
+        <Script id="install-capture" strategy="beforeInteractive">
+          {`window.addEventListener("beforeinstallprompt",function(e){e.preventDefault();window.__installPrompt=e;window.dispatchEvent(new Event("smashtrack:installable"))})`}
+        </Script>
         <PwaRegister />
+        <HapticsProvider />
         {children}
       </body>
     </html>

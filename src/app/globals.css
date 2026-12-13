@@ -4487,12 +4487,11 @@ h2,
   }
 
   .mobile-nav-item:active {
-    background: var(--surface-muted);
     transform: scale(0.96);
   }
 
+  /* The sliding pill (.mobile-nav-active-bg) draws the highlight; a background here would snap on instantly. */
   .mobile-nav-item.active {
-    background: var(--ink-soft);
     color: var(--ink);
   }
 
@@ -8206,6 +8205,16 @@ dialog.prestart-dialog .modal-actions {
   width: 100%;
 }
 
+/*
+ * Pages slide sideways while switching screens. Clip that slide inside the page area: if it is allowed to poke
+ * past the screen edge, the document briefly becomes wider than the phone, the browser zooms its layout
+ * viewport out, and the fixed tab bar jumps down and back. `clip` (unlike `hidden`) makes no scroll container,
+ * so sticky headers inside the page keep working.
+ */
+.page-content {
+  overflow-x: clip;
+}
+
 
 /* ===== Phase 4B / B1: shared motion, sheets, skeletons, toasts ===== */
 
@@ -9509,7 +9518,9 @@ svg.lucide {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   display: flex;
-  gap: var(--space-3);
+  /* When two long names need the room, the action drops to its own line instead of squeezing them. */
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
   justify-content: space-between;
   padding: var(--space-3);
 }
@@ -9519,42 +9530,117 @@ svg.lucide {
   border-color: transparent;
 }
 
-.tr-main {
+/*
+ * Payment row, two lines. Top: payer, an arrow carrying the amount, payee; the two names take equal halves so every
+ * arrow sits in the same place and long names wrap instead of overflowing. Bottom: status and the action.
+ */
+.tr {
   display: grid;
-  gap: 2px;
-  min-width: 0;
+  gap: var(--space-1);
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
 }
 
-.tr-route {
+.tr-main {
   align-items: center;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  gap: var(--space-2);
+  grid-template-columns: minmax(0, 1fr) 112px minmax(0, 1fr);
+}
+
+.tr-from,
+.tr-to {
   font-size: var(--text-md);
   font-weight: 700;
-  gap: var(--space-2);
+  line-height: 1.2;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
-.tr-from { color: var(--accent); }
-.tr-to { color: var(--settled); }
-.tr-route svg { color: var(--muted); }
+.tr-from { color: var(--accent); text-align: left; }
+.tr-to { color: var(--settled); text-align: right; }
+
+.tr-flow {
+  align-items: center;
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+}
 
 .tr-amount {
   color: var(--foreground);
   font-family: var(--font-mono), monospace;
-  font-size: var(--text-lg);
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
 }
 
-.tr.is-paid .tr-amount {
-  color: var(--muted);
+.tr.is-paid .tr-amount { color: var(--muted); }
+
+/*
+ * The arrow flows from payer to payee while the payment is due: a dashed line whose dashes march forward (the same
+ * idea as React Flow's animated edges) ending in a pulsing arrowhead. Paid rows settle into a calm, solid green arrow.
+ */
+.tr-line {
+  animation: tr-march 0.55s linear infinite;
+  background: repeating-linear-gradient(90deg, var(--accent) 0 7px, transparent 7px 13px);
+  background-size: 13px 3px;
+  border-radius: 2px;
+  color: var(--accent);
+  height: 3px;
+  position: relative;
+  width: calc(100% - 6px);
+}
+
+.tr-line::after {
+  animation: tr-nudge 0.55s ease-in-out infinite alternate;
+  border-right: 3px solid currentColor;
+  border-top: 3px solid currentColor;
+  content: "";
+  height: 9px;
+  position: absolute;
+  right: -5px;
+  top: 50%;
+  transform: translateY(-50%) rotate(45deg);
+  width: 9px;
+}
+
+.tr.is-paid .tr-line {
+  animation: none;
+  background: var(--settled);
+  color: var(--settled);
+}
+
+.tr.is-paid .tr-line::after { animation: none; }
+
+@keyframes tr-march { to { background-position-x: 13px; } }
+@keyframes tr-nudge { to { right: -8px; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .tr-line,
+  .tr-line::after { animation: none; }
 }
 
 .tr-action {
   align-items: center;
   display: flex;
-  flex: 0 0 auto;
   gap: var(--space-2);
+  justify-content: space-between;
 }
+
+.tr-state {
+  align-items: center;
+  color: var(--muted);
+  display: inline-flex;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  gap: 6px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.tr-state.is-paid { color: var(--settled); }
 
 .tr-mark {
   align-items: center;
@@ -9907,7 +9993,7 @@ svg.lucide {
 
 .lb-highlight-icon { color: var(--ink); }
 .lb-highlight small { color: var(--muted); font-size: var(--text-2xs); letter-spacing: 0.06em; text-transform: uppercase; }
-.lb-highlight strong { font-size: var(--text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lb-highlight strong { font-size: var(--text-md); line-height: 1.25; overflow-wrap: anywhere; }
 .lb-highlight em { color: var(--muted); font-size: var(--text-xs); font-style: normal; }
 
 .lb-list {
@@ -10108,23 +10194,6 @@ svg.lucide {
   width: 7px;
 }
 
-.pc-remove {
-  align-items: center;
-  appearance: none;
-  background: none;
-  border: 0;
-  border-radius: 999px;
-  color: var(--muted);
-  cursor: pointer;
-  display: inline-flex;
-  height: 24px;
-  justify-content: center;
-  margin-right: 4px;
-  width: 24px;
-}
-
-.pc-remove:hover { background: var(--accent-soft); color: var(--accent); }
-
 .end-session-link {
   align-items: center;
   appearance: none;
@@ -10197,8 +10266,6 @@ svg.lucide {
   min-width: 56px;
   text-align: right;
 }
-
-.pc-remove { margin: 0 0 0 var(--space-2); }
 
 /* Thin net bar under each player row. */
 .pc-open { flex-wrap: wrap; row-gap: 0; position: relative; padding-bottom: 8px; padding-top: 6px; }
@@ -10583,25 +10650,808 @@ svg.lucide {
 .live-now-win-btn:disabled { opacity: 0.5; }
 .live-now-win-btn:active:not(:disabled) { transform: scale(0.97); }
 
-/* Play again: one-tap next match after a result. */
-.rematch-strip { align-items: center; display: grid; gap: var(--space-2); margin-top: var(--space-3); }
-.rematch-label { color: var(--muted); font-size: var(--text-xs); font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
-.rematch-options { display: grid; gap: var(--space-2); grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
-.rematch-btn {
+
+
+
+/*
+ * Match card (session screen): a scoreboard. Each team is one row: colour dot, names (they wrap, so long names never
+ * overflow), the points it scored in each game (games it won are bold), then its money result.
+ */
+.session-matches-panel.workflow-panel.compact-panel {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+}
+.mc-team {
+  align-items: center;
+  color: var(--foreground);
+  display: grid;
+  gap: var(--space-2);
+  grid-template-columns: 8px minmax(0, 1fr) auto auto;
+  min-height: 36px;
+}
+.mc-team.is-loser { color: var(--muted); }
+.mc-team.is-loser .mc-dot { opacity: 0.4; }
+.mc-names {
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: 1.25;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.mc-team.is-winner .mc-names { font-weight: 800; }
+.mc-trophy { color: var(--settled); display: inline-block; margin-left: 6px; vertical-align: -2px; }
+.mc-points {
+  display: inline-flex;
+  font-variant-numeric: tabular-nums;
+  gap: 2px;
+}
+.mc-points > span {
+  color: var(--muted);
+  font-family: var(--font-mono), monospace;
+  font-size: var(--text-sm);
+  min-width: 26px;
+  text-align: center;
+}
+.mc-points > .is-game-won { color: var(--foreground); font-weight: 800; }
+.mc-money {
+  border-radius: 999px;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  min-width: 54px;
+  padding: 3px 8px;
+  text-align: center;
+  white-space: nowrap;
+}
+.mc-money.is-won { background: var(--settled-soft); color: var(--settled); }
+.mc-money.is-lost { color: var(--muted); font-weight: 600; }
+.mc-note {
+  align-items: flex-start;
+  color: var(--muted);
+  display: flex;
+  font-size: var(--text-xs);
+  gap: 6px;
+  line-height: 1.35;
+  margin: 0;
+}
+.mc-note svg { flex: 0 0 auto; margin-top: 1px; }
+.mc-note-live { color: var(--ink); font-weight: 700; }
+.mc-note-warn { color: var(--accent); font-weight: 600; }
+
+
+/* Session players card: collapsed by default. */
+.pc-title { font-size: var(--text-xl); font-weight: 800; margin: 0; }
+.pc-toggle {
   align-items: center;
   appearance: none;
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: 0;
+}
+.pc-chevron { color: var(--muted); transition: transform 180ms ease; }
+.pc-chevron.is-open { transform: rotate(180deg); }
+.pc-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.pc-pill {
+  align-items: baseline;
+  background: var(--surface-muted);
+  border-radius: 999px;
+  color: var(--muted);
+  display: inline-flex;
+  font-size: var(--text-xs);
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 10px;
+}
+.pc-pill-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-pill b { font-variant-numeric: tabular-nums; font-weight: 800; white-space: nowrap; }
+.pc-pill.is-up { background: var(--settled-soft); color: var(--settled); }
+.pc-pill.is-down { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent); }
+
+
+/*
+ * Whole session card opens the session (the click is handled on the card; its own buttons keep their actions).
+ */
+.sc-card.is-openable { cursor: pointer; }
+.sc-card.is-openable:active { background: var(--surface-muted); }
+
+
+/* Ranks: the race at the top, rivalries, movement. */
+.lb-throne {
+  background: var(--ink);
+  border-radius: var(--radius-lg);
+  color: var(--on-ink);
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-3) 0;
+  padding: var(--space-4);
+}
+.lb-throne-eyebrow {
+  align-items: center;
+  display: flex;
+  font-size: var(--text-2xs);
+  font-weight: 800;
+  gap: var(--space-1);
+  letter-spacing: 0.1em;
+  margin: 0;
+  opacity: 0.85;
+  text-transform: uppercase;
+}
+.lb-throne-name {
+  appearance: none;
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--text-3xl);
+  font-weight: 800;
+  justify-self: start;
+  line-height: 1.1;
+  min-height: 44px;
+  padding: 0;
+  text-align: left;
+}
+.lb-throne-sub { font-size: var(--text-sm); margin: 0; opacity: 0.9; }
+.lb-throne-race { font-size: var(--text-sm); font-weight: 600; margin: var(--space-2) 0 0; }
+.lb-throne-streak {
+  align-items: flex-start;
+  border-top: 1px solid color-mix(in srgb, var(--on-ink) 25%, transparent);
+  display: flex;
+  font-size: var(--text-sm);
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding-top: var(--space-2);
+}
+.lb-throne-streak svg { flex: 0 0 auto; margin-top: 2px; }
+
+.lb-section-title {
+  align-items: center;
+  display: flex;
+  font-size: var(--text-md);
+  font-weight: 800;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+}
+.lb-rivalries {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  margin-bottom: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+.lb-rivalries ul { display: grid; gap: var(--space-3); list-style: none; margin: 0; padding: 0; }
+.lb-rivalry-tag { color: var(--muted); font-size: var(--text-xs); margin: var(--space-1) 0 0; }
+.lb-rivalry-tag.is-close { color: var(--live); font-weight: 700; }
+
+.lb-rank-cell { align-items: center; display: grid; flex: 0 0 auto; justify-items: center; min-width: 28px; }
+.lb-move { font-size: var(--text-2xs); font-variant-numeric: tabular-nums; font-weight: 800; line-height: 1; }
+.lb-move.is-up { color: var(--settled); }
+.lb-move.is-down { color: var(--accent); }
+.lb-chase { color: var(--live); font-weight: 700; }
+
+
+/* Session players, expanded: a table-like list. Name, record, net gauge and amount each keep their own column. */
+.pc-list { margin: var(--space-1) 0 0; }
+.pc-list .pc-chip { display: block; }
+.pc-list .pc-open {
+  align-items: center;
+  column-gap: var(--space-3);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px 44px 56px;
+  min-height: 48px;
+  padding: 0;
+  width: 100%;
+}
+.pc-list .pc-open > span:first-child {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pc-list .pc-open .pc-live { flex: 0 0 auto; margin: 0; }
+.pc-list .pc-open .pc-record { font-size: var(--text-xs); text-align: right; white-space: nowrap; }
+.pc-list .pc-open .pc-bar { flex: none; height: 6px; margin: 0; width: 100%; }
+.pc-list .pc-open b { min-width: 0; text-align: right; white-space: nowrap; }
+.pc-list .pc-open .pc-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+
+.winner-select-card.is-locked-out { opacity: 0.55; }
+
+
+/*
+ * Toasts: a light pill floating just above the bottom navigation, where a thumb can reach Undo. A tinted icon
+ * carries the tone; tap or swipe sideways to dismiss. They clear themselves quickly (2.2s, 4s with an action).
+ */
+.toast-item,
+.toast-item.toast-error,
+.toast-item.toast-info {
+  align-items: center;
   background: var(--surface);
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-md);
+  border-radius: 18px;
+  box-shadow: 0 8px 24px rgba(20, 26, 31, 0.16);
+  color: var(--foreground);
+  cursor: pointer;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  gap: 10px;
+  line-height: 1.3;
+  min-height: 48px;
+  padding: 8px 8px 8px 10px;
+}
+
+.toast-icon {
+  align-items: center;
+  background: var(--settled);
+  border-radius: 999px;
+  color: #fff;
+  display: inline-flex;
+  flex: 0 0 auto;
+  height: 26px;
+  justify-content: center;
+  width: 26px;
+}
+
+.toast-item > .toast-icon { flex: 0 0 26px; }
+.toast-error .toast-icon { background: var(--accent); }
+.toast-info .toast-icon { background: var(--ink); color: var(--on-ink); }
+.toast-message { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+
+.toast-item .toast-action {
+  background: var(--ink-soft);
+  border-radius: 999px;
   color: var(--ink);
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 0 14px;
+  text-decoration: none;
+}
+
+@media (min-width: 761px) {
+  .toast-viewport { bottom: 24px; left: 50%; max-width: 420px; right: auto; transform: translateX(-50%); }
+}
+
+
+/*
+ * Player pool (new match): a two-column grid of split tiles. Name and match count on the left, a 44px pause or
+ * rejoin button on the right. Paused players keep the same tile, just quieter, and slide between the groups.
+ */
+.pool-grid {
+  display: grid;
+  gap: var(--space-2);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.pool-tile {
+  align-items: stretch;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  display: flex;
+  min-height: 52px;
+  min-width: 0;
+  overflow: hidden;
+  position: relative;
+}
+.pool-tile:has(.chip-quick-menu) { overflow: visible; }
+.pool-tile .waiting-player-chip {
+  align-content: center;
+  align-items: start;
+  display: grid;
+  flex: 1 1 auto;
+  gap: 1px;
+  justify-items: start;
+  min-height: 52px;
+  min-width: 0;
+  padding: 6px 4px 6px 12px;
+  text-align: left;
+}
+.pool-name {
+  font-size: var(--text-md);
+  font-weight: 700;
+  line-height: 1.2;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.pool-tile .waiting-player-chip small { font-size: var(--text-2xs); }
+.pool-toggle {
+  align-items: center;
+  appearance: none;
+  background: none;
+  border: 0;
+  border-left: 1px solid var(--line-soft);
+  color: var(--muted);
+  cursor: pointer;
+  display: inline-flex;
+  flex: 0 0 auto;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+}
+.pool-tile.is-busy { opacity: 0.6; }
+.pool-tile.is-paused {
+  background: transparent;
+  border-style: dashed;
+}
+.pool-paused-name {
+  align-content: center;
+  color: var(--muted);
+  display: grid;
+  flex: 1 1 auto;
+  font-size: var(--text-md);
+  font-weight: 600;
+  gap: 1px;
+  line-height: 1.2;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 6px 4px 6px 12px;
+}
+.pool-paused-name small { font-size: var(--text-2xs); font-weight: 500; }
+.pool-toggle.is-rejoin {
+  color: var(--ink);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  padding: 0 12px;
+}
+
+
+/* ===== Settings ===== */
+.st { display: grid; gap: var(--space-4); max-width: 640px; }
+.st-title { font-family: var(--font-display), sans-serif; font-size: var(--text-3xl); margin: 0; text-transform: uppercase; }
+.st-profile {
+  align-items: center;
+  background: var(--ink);
+  border-radius: var(--radius-lg, var(--radius-md));
+  color: var(--on-ink);
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+.st-avatar {
+  align-items: center;
+  background: color-mix(in srgb, var(--on-ink) 18%, transparent);
+  border-radius: 999px;
+  display: inline-flex;
+  flex: 0 0 auto;
+  font-family: var(--font-display), sans-serif;
+  font-size: var(--text-2xl);
+  font-weight: 700;
+  height: 52px;
+  justify-content: center;
+  width: 52px;
+}
+.st-profile-text { display: grid; gap: 2px; min-width: 0; }
+.st-profile-text strong { font-size: var(--text-lg); overflow-wrap: anywhere; }
+.st-profile-text span { font-size: var(--text-sm); opacity: 0.8; overflow-wrap: anywhere; }
+.st-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+}
+.st-card h2 {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  margin: 0 0 var(--space-1);
+  text-transform: uppercase;
+}
+.st-row {
+  align-items: center;
+  border-top: 1px solid var(--line-soft);
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+  min-height: 56px;
+  padding: var(--space-3) 0;
+}
+.st-card h2 + .st-row { border-top: 0; }
+.st-row-text { display: grid; gap: 2px; min-width: 0; }
+.st-row-text strong { align-items: center; display: inline-flex; font-size: var(--text-md); gap: 6px; }
+.st-row-text span { color: var(--muted); font-size: var(--text-xs); line-height: 1.35; }
+.st-segment {
+  background: var(--surface-muted);
+  border-radius: 999px;
+  display: inline-flex;
+  flex: 0 0 auto;
+  padding: 3px;
+}
+.st-segment button {
+  align-items: center;
+  appearance: none;
+  background: none;
+  border: 0;
+  border-radius: 999px;
+  color: var(--muted);
   cursor: pointer;
   display: inline-flex;
   font-size: var(--text-sm);
   font-weight: 700;
-  gap: var(--space-2);
-  justify-content: center;
-  min-height: 44px;
-  padding: 0 var(--space-3);
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 14px;
 }
-.rematch-btn:disabled { opacity: 0.5; }
-.rematch-btn:active:not(:disabled) { transform: scale(0.97); }
+.st-segment button[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); }
+.st-switch {
+  appearance: none;
+  background: var(--line-strong);
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 3px;
+  position: relative;
+  transition: background 160ms ease;
+  width: 54px;
+}
+.st-switch span {
+  background: #fff;
+  border-radius: 999px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  display: block;
+  height: 26px;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  width: 26px;
+}
+.st-switch[aria-checked="true"] { background: var(--settled); }
+.st-switch[aria-checked="true"] span { transform: translateX(22px); }
+.st-stats { display: grid; gap: var(--space-2); grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.st-stats > div {
+  background: var(--surface-muted);
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: 4px;
+  padding: var(--space-3);
+}
+.st-stats span { align-items: center; color: var(--muted); display: inline-flex; font-size: var(--text-xs); font-weight: 700; gap: 6px; }
+.st-stats strong { font-size: var(--text-lg); overflow-wrap: anywhere; }
+.st-note { color: var(--muted); font-size: var(--text-xs); margin: var(--space-1) 0 0; }
+.st-hint { align-items: center; color: var(--muted); display: inline-flex; font-size: var(--text-xs); font-weight: 700; gap: 6px; }
+.st-action { flex: 0 0 auto; }
+.st-signout {
+  align-items: center;
+  appearance: none;
+  background: none;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  color: var(--accent);
+  cursor: pointer;
+  display: inline-flex;
+  font-size: var(--text-md);
+  font-weight: 700;
+  gap: 8px;
+  justify-content: center;
+  min-height: 48px;
+  width: 100%;
+}
+.st-stats > div:first-child { grid-column: 1 / -1; }
+
+
+/* ===== Match result: scoreboard and session record ===== */
+.result-board {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+  display: grid;
+  overflow: hidden;
+}
+.result-team {
+  align-items: center;
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  padding: var(--space-3) var(--space-4);
+}
+.result-team + .result-team { border-top: 1px solid var(--line-soft); }
+.result-team.is-winner { background: linear-gradient(90deg, var(--settled-soft), transparent 70%); }
+.result-team.is-loser { color: var(--muted); }
+.result-dot { background: var(--team-a); border-radius: 999px; height: 10px; width: 10px; }
+.result-team.side-b .result-dot { background: var(--team-b); }
+.result-team.is-loser .result-dot { opacity: 0.4; }
+.result-team-text { display: grid; gap: 2px; min-width: 0; }
+.result-team-text strong { font-size: var(--text-lg); line-height: 1.25; overflow-wrap: anywhere; }
+.result-team.is-winner .result-team-text strong { color: var(--foreground); font-weight: 800; }
+.result-team-text small { color: var(--muted); font-size: var(--text-xs); }
+.result-trophy { color: var(--settled); display: inline-flex; margin-left: 8px; vertical-align: -2px; }
+.result-games {
+  font-family: var(--font-display), sans-serif;
+  font-size: var(--text-3xl);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.result-tag { border-radius: 999px; font-size: var(--text-xs); font-weight: 800; padding: 4px 10px; }
+.result-tag.is-won { background: var(--settled-soft); color: var(--settled); }
+.result-tag.is-lost { background: var(--surface-muted); color: var(--muted); }
+
+.record-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+}
+.record-list { display: grid; list-style: none; margin: 0; padding: 0; }
+.record-row {
+  align-items: center;
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  min-height: 52px;
+  padding: 8px 0;
+}
+.record-row + .record-row { border-top: 1px solid var(--line-soft); }
+.record-who { display: grid; gap: 1px; min-width: 0; }
+.record-who strong { font-size: var(--text-md); overflow-wrap: anywhere; }
+.record-who small { color: var(--muted); font-size: var(--text-2xs); }
+.record-delta {
+  border-radius: 999px;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  min-width: 52px;
+  padding: 3px 8px;
+  text-align: center;
+}
+.record-row.is-won .record-delta { background: var(--settled-soft); color: var(--settled); }
+.record-row.is-lost .record-delta { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent); }
+.record-balance { display: grid; justify-items: end; min-width: 62px; }
+.record-balance small { color: var(--muted); font-family: var(--font-mono), monospace; font-size: var(--text-2xs); }
+.record-balance b { font-family: var(--font-mono), monospace; font-size: var(--text-md); font-variant-numeric: tabular-nums; }
+
+
+/* Score entry and result panels: white cards with depth instead of tan boxes and tinted inputs. */
+.outcome-standings-panel.workflow-panel.compact-panel,
+.live-decide-panel.workflow-panel.compact-panel {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+}
+.optional-points-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-card);
+  padding: var(--space-3) var(--space-4);
+}
+.sg-columns .side-a,
+.sg-columns .side-b { color: var(--foreground); }
+.sg-columns span:not(:empty)::before {
+  background: var(--team-a);
+  border-radius: 999px;
+  content: "";
+  display: inline-block;
+  height: 8px;
+  margin-right: 6px;
+  width: 8px;
+}
+.sg-columns .side-b::before { background: var(--team-b); }
+.sg-stepper.side-a,
+.sg-stepper.side-b { background: var(--surface-muted); border-color: var(--line); }
+.sg-stepper.is-leading { background: var(--settled-soft); border-color: var(--settled); }
+.score-entry { background: var(--surface); box-shadow: var(--shadow-card); }
+
+
+/*
+ * Depth. Cards sit on two layers of soft shadow (a tight contact shadow and a wide ambient one) so they lift off the
+ * page instead of lying flat. Pressable cards sink slightly under a finger; fine pointers also get a small lift.
+ */
+:root {
+  --depth-1: 0 1px 2px rgba(24, 40, 80, 0.07), 0 6px 16px rgba(24, 40, 80, 0.07);
+  --depth-2: 0 2px 4px rgba(24, 40, 80, 0.08), 0 12px 28px rgba(24, 40, 80, 0.12);
+}
+[data-theme="dark"] {
+  --depth-1: 0 1px 2px rgba(0, 0, 0, 0.5), 0 8px 20px rgba(0, 0, 0, 0.35);
+  --depth-2: 0 2px 4px rgba(0, 0, 0, 0.55), 0 14px 32px rgba(0, 0, 0, 0.45);
+}
+
+.sc-card,
+.mc,
+.tr,
+.lb-rivalries,
+.lb-list,
+.lb-throne,
+.lb-highlight,
+.settlement-session,
+.live-now,
+.record-card,
+.result-board,
+.score-entry,
+.st-card,
+.workflow-panel.compact-panel:not(.session-matches-panel):not(.outcome-standings-panel):not(.live-decide-panel) {
+  box-shadow: var(--depth-1);
+}
+
+.sc-card.is-openable,
+.mc,
+.tr,
+.live-now-card {
+  transition: box-shadow 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sc-card.is-openable:active,
+.mc:active,
+.live-now-card:active { box-shadow: 0 1px 2px rgba(24, 40, 80, 0.1); transform: translateY(1px) scale(0.992); }
+@media (hover: hover) {
+  .sc-card.is-openable:hover,
+  .mc:hover { box-shadow: var(--depth-2); transform: translateY(-2px); }
+}
+
+/* Match cards rise in one after another; a live match breathes. */
+@keyframes mc-rise {
+  from { opacity: 0; transform: translateY(12px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+.session-match-cards > .mc { animation: mc-rise 420ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.session-match-cards > .mc:nth-child(2) { animation-delay: 60ms; }
+.session-match-cards > .mc:nth-child(3) { animation-delay: 120ms; }
+.session-match-cards > .mc:nth-child(4) { animation-delay: 180ms; }
+.session-match-cards > .mc:nth-child(n + 5) { animation-delay: 240ms; }
+
+@keyframes live-breathe {
+  0%, 100% { box-shadow: var(--depth-1), 0 0 0 0 color-mix(in srgb, var(--color-live, var(--accent)) 35%, transparent); }
+  50% { box-shadow: var(--depth-1), 0 0 0 6px color-mix(in srgb, var(--color-live, var(--accent)) 0%, transparent); }
+}
+.mc-live { animation: mc-rise 420ms cubic-bezier(0.22, 1, 0.36, 1) both, live-breathe 2.2s ease-in-out 600ms infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .session-match-cards > .mc,
+  .mc-live { animation: none; }
+  .sc-card.is-openable:hover,
+  .mc:hover { transform: none; }
+}
+
+
+/* Install banner */
+.install-banner {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--depth-1);
+  overflow: hidden;
+}
+.install-inner { align-items: center; display: flex; gap: var(--space-3); padding: var(--space-3); }
+.install-icon {
+  align-items: center;
+  background: var(--ink);
+  border-radius: 12px;
+  color: var(--on-ink);
+  display: inline-flex;
+  flex: 0 0 auto;
+  height: 40px;
+  justify-content: center;
+  width: 40px;
+}
+.install-copy { display: grid; flex: 1 1 auto; gap: 1px; min-width: 0; }
+.install-copy strong { font-size: var(--text-md); }
+.install-copy span { color: var(--muted); font-size: var(--text-xs); line-height: 1.3; }
+.install-go {
+  appearance: none;
+  background: var(--ink);
+  border: 0;
+  border-radius: 999px;
+  color: var(--on-ink);
+  cursor: pointer;
+  flex: 0 0 auto;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  min-height: 44px;
+  padding: 0 18px;
+}
+.install-x {
+  align-items: center;
+  appearance: none;
+  background: none;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+  display: inline-flex;
+  flex: 0 0 auto;
+  height: 44px;
+  justify-content: center;
+  margin-right: -8px;
+  width: 36px;
+}
+.install-steps {
+  border-top: 1px solid var(--line-soft);
+  display: grid;
+  gap: var(--space-2);
+  list-style: none;
+  margin: 0;
+  padding: var(--space-3);
+}
+.install-steps li { align-items: center; display: flex; font-size: var(--text-sm); gap: var(--space-2); }
+.install-steps svg { color: var(--ink); flex: 0 0 auto; }
+
+
+/* ===== Auth: tabs, validation, strength ===== */
+.auth-tabs button { position: relative; }
+.auth-tabs button.active { background: transparent; border-color: transparent; box-shadow: none; }
+.auth-tab-pill {
+  background: var(--surface);
+  border: 1.5px solid var(--ink);
+  border-radius: inherit;
+  box-shadow: var(--depth-1);
+  inset: 0;
+  position: absolute;
+  z-index: 0;
+}
+.auth-tab-label { align-items: center; display: inline-flex; flex-direction: column; gap: 4px; position: relative; z-index: 1; }
+.auth-fields { display: grid; }
+.auth-fields-inner { display: grid; gap: var(--space-3); }
+.field .field-error-hint {
+  align-items: flex-start;
+  color: var(--accent);
+  display: flex;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  gap: 5px;
+  margin-top: 6px;
+  overflow: hidden;
+}
+.field .field-error-hint svg { flex: 0 0 auto; margin-top: 1px; }
+.field.has-error input { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+.field.is-valid input[type="email"] { border-color: var(--settled); padding-right: 40px; }
+.field-valid-icon { align-items: center; color: var(--settled); display: inline-flex; height: 44px; justify-content: center; position: absolute; right: 8px; top: 0; width: 32px; }
+.pw-strength { align-items: center; display: flex; gap: 10px; margin-top: 8px; }
+.pw-bars { display: grid; flex: 1 1 auto; gap: 4px; grid-template-columns: repeat(4, 1fr); }
+.pw-bars i { background: var(--line); border-radius: 999px; height: 4px; transition: background 220ms ease; }
+.pw-strength.is-1 .pw-bars i.on { background: var(--accent); }
+.pw-strength.is-2 .pw-bars i.on { background: #d99a1c; }
+.pw-strength.is-3 .pw-bars i.on,
+.pw-strength.is-4 .pw-bars i.on { background: var(--settled); }
+.pw-strength small { color: var(--muted); font-size: var(--text-xs); font-weight: 700; min-width: 44px; text-align: right; }
+.auth-submit { align-items: center; display: inline-flex; gap: 8px; justify-content: center; }
+.auth-spinner { animation: auth-spin 0.8s linear infinite; }
+@keyframes auth-spin { to { transform: rotate(360deg); } }
+.auth-card { box-shadow: var(--depth-2); }
+@media (prefers-reduced-motion: reduce) { .auth-spinner { animation-duration: 2s; } }
+
+.ss-hero, .ss-block, .summary-match-list { box-shadow: var(--depth-1); }
+.ss-code:active { transform: scale(0.97); }
+
+/* Session record: one clear "before → after" line, and tidy score steppers. */
+.record-card { padding: var(--space-3); }
+.record-row { grid-template-columns: minmax(0, 1fr) 58px 118px; }
+.record-balance {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+  justify-content: flex-end;
+  min-width: 0;
+  white-space: nowrap;
+}
+.record-balance svg { color: var(--muted); flex: 0 0 auto; }
+.record-before { color: var(--muted); font-family: var(--font-mono), monospace; font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.record-balance b { font-size: var(--text-md); min-width: 3.2ch; text-align: right; }
+.record-balance b.is-up { color: var(--settled); }
+.record-balance b.is-down { color: var(--accent); }
+.record-balance small { display: none; }
+
+.sg-columns span.side-b::before { background: var(--team-b); }
+.sg-stepper input::placeholder { color: var(--muted); opacity: 0.45; }
+.sg-stepper.side-a,
+.sg-stepper.side-b { background: var(--surface); }

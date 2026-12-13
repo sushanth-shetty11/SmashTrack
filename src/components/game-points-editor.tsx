@@ -1,7 +1,6 @@
 "use client";
 
 import { Check, Minus, Plus, X } from "lucide-react";
-import { haptic } from "@/lib/haptics";
 
 export type EditableGameRow = {
   teamAPoints: string;
@@ -52,7 +51,6 @@ export default function GamePointsEditor({
   function step(index: number, side: Side, delta: number) {
     const current = toNumber(rows[index][side]) ?? 0;
     const next = Math.min(30, Math.max(0, current + delta));
-    haptic("tap");
     onChangeRow(index, side, String(next));
   }
 
@@ -107,7 +105,7 @@ export default function GamePointsEditor({
                     inputMode="numeric"
                     onChange={(e) => onChangeRow(idx, side, e.target.value)}
                     onFocus={(e) => e.currentTarget.select()}
-                    placeholder="–"
+                    placeholder="0"
                     value={row[side]}
                   />
                   <button

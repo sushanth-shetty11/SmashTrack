@@ -1,22 +1,37 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
+type InstallWindow = Window & { __installPrompt?: BeforeInstallPromptEvent | null };
+
+/**
+ * The browser fires `beforeinstallprompt` once, soon after load, so a small script in the page head (layout.tsx)
+ * catches it and stores it on `window`. This hook reads it from there, which means it still works when the event
+ * fired long before the screen that offers the Install button was opened.
+ */
+export const INSTALLABLE_EVENT = "smashtrack:installable";
+
 const noopSubscribe = () => () => {};
 
-function subscribeStandalone(callback: () => void) {
+function subscribeInstall(callback: () => void) {
   const media = window.matchMedia("(display-mode: standalone)");
-  media.addEventListener("change", callback);
+  window.addEventListener(INSTALLABLE_EVENT, callback);
   window.addEventListener("appinstalled", callback);
+  media.addEventListener("change", callback);
   return () => {
-    media.removeEventListener("change", callback);
+    window.removeEventListener(INSTALLABLE_EVENT, callback);
     window.removeEventListener("appinstalled", callback);
+    media.removeEventListener("change", callback);
   };
+}
+
+function getPrompt(): BeforeInstallPromptEvent | null {
+  return (window as InstallWindow).__installPrompt ?? null;
 }
 
 function getStandaloneSnapshot() {
@@ -33,38 +48,23 @@ function getIosSnapshot() {
 }
 
 export function usePwaInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const isStandalone = useSyncExternalStore(subscribeStandalone, getStandaloneSnapshot, () => false);
+  const prompt = useSyncExternalStore(subscribeInstall, getPrompt, () => null);
+  const isStandalone = useSyncExternalStore(subscribeInstall, getStandaloneSnapshot, () => false);
   const isIos = useSyncExternalStore(noopSubscribe, getIosSnapshot, () => false);
 
-  useEffect(() => {
-    function handleBeforeInstallPrompt(event: Event) {
-      event.preventDefault();
-      setDeferredPrompt(event as BeforeInstallPromptEvent);
-    }
-
-    function handleInstalled() {
-      setDeferredPrompt(null);
-    }
-
-    window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
-    window.addEventListener("appinstalled", handleInstalled);
-    return () => {
-      window.removeEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
-      window.removeEventListener("appinstalled", handleInstalled);
-    };
-  }, []);
-
   async function triggerInstall() {
-    if (!deferredPrompt) return false;
-    await deferredPrompt.prompt();
-    const choice = await deferredPrompt.userChoice;
-    setDeferredPrompt(null);
+    const event = getPrompt();
+    if (!event) return false;
+    await event.prompt();
+    const choice = await event.userChoice;
+    // A prompt can only be used once; the browser fires a new event if the person dismissed it.
+    (window as InstallWindow).__installPrompt = null;
+    window.dispatchEvent(new Event(INSTALLABLE_EVENT));
     return choice.outcome === "accepted";
   }
 
   return {
-    canPromptInstall: deferredPrompt !== null && !isStandalone,
+    canPromptInstall: prompt !== null && !isStandalone,
     isStandalone,
     isIos,
     triggerInstall,

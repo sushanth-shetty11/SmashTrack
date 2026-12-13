@@ -14,6 +14,9 @@ export function useAppRoute(initialRoute: AppRoute | undefined, onNavigate: () =
     () => initialRoute ?? { section: "sessions", sessionId: null, matchView: null, playerViewId: null },
   );
   // Direction is worked out while rendering so the incoming page already knows which way to slide.
+  // The screen this one was opened from, when that was a different section (e.g. a player log opened from Ranks).
+  // Back returns there instead of to the screen's own parent.
+  const [origin, setOrigin] = useState<AppRoute | null>(null);
   const [previousRoute, setPreviousRoute] = useState(route);
   const [pageDirection, setPageDirection] = useState<-1 | 0 | 1>(0);
   if (route !== previousRoute) {
@@ -24,6 +27,7 @@ export function useAppRoute(initialRoute: AppRoute | undefined, onNavigate: () =
   useEffect(() => {
     const syncFromLocation = () => {
       setRoute(parseAppRoute(window.location.pathname));
+      setOrigin(null);
       onNavigate();
     };
     window.addEventListener("popstate", syncFromLocation);
@@ -32,7 +36,13 @@ export function useAppRoute(initialRoute: AppRoute | undefined, onNavigate: () =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function commitRoute(nextRoute: AppRoute, historyMode: "push" | "replace" = "push") {
+  function commitRoute(
+    nextRoute: AppRoute,
+    historyMode: "push" | "replace" = "push",
+    options?: { rememberOrigin?: boolean },
+  ) {
+    // Only a push can be undone with the browser's own back step, so only a push keeps an origin.
+    setOrigin(options?.rememberOrigin && historyMode === "push" && nextRoute.section !== route.section ? route : null);
     setRoute(nextRoute);
     onNavigate();
     if (typeof window === "undefined") return;
@@ -47,5 +57,14 @@ export function useAppRoute(initialRoute: AppRoute | undefined, onNavigate: () =
     }
   }
 
-  return { route, pageDirection, commitRoute };
+  /** Step back to where this screen was opened from, if known; otherwise to `fallback`. */
+  function goBack(fallback: AppRoute | null) {
+    if (origin && typeof window !== "undefined") {
+      window.history.back();
+      return;
+    }
+    if (fallback) commitRoute(fallback, "replace");
+  }
+
+  return { route, pageDirection, commitRoute, goBack };
 }

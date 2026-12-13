@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, Check, Undo2 } from "lucide-react";
+import { Check, Undo2 } from "lucide-react";
 import { motion } from "motion/react";
 import SwipeRow from "@/components/swipe-row";
 import { formatPaise } from "@/lib/finance";
@@ -43,47 +43,47 @@ export default function SettlementTransferRow({
       layout
       transition={{ duration: 0.18 }}
     >
-      <div className="tr-main">
-        <div className="tr-route">
-          <span className="tr-from">{fromName}</span>
-          <motion.span
-            animate={{ opacity: 1, x: 0 }}
-            initial={{ opacity: 0, x: -6 }}
-            style={{ display: "inline-flex" }}
-            transition={{ delay: 0.12 + (index === undefined ? 0 : Math.min(index, 8) * 0.03), duration: 0.25, ease: "easeOut" }}
-          >
-            <ArrowRight aria-hidden="true" size={13} />
-          </motion.span>
-          <span className="tr-to">{toName}</span>
-        </div>
-        <b className="tr-amount">{formatPaise(amountPaise)}</b>
+      <div aria-label={`${fromName} pays ${toName} ${formatPaise(amountPaise)}`} className="tr-main" role="group">
+        <span className="tr-from">{fromName}</span>
+        <span aria-hidden="true" className="tr-flow">
+          <b className="tr-amount">{formatPaise(amountPaise)}</b>
+          <span className="tr-line" />
+        </span>
+        <span className="tr-to">{toName}</span>
       </div>
       <div className="tr-action">
         {isPaid ? (
           <>
-            <span aria-label="Paid" className="tr-paid" role="img">
-              <svg aria-hidden="true" fill="none" height="14" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" viewBox="0 0 24 24" width="14">
-                <motion.path animate={{ pathLength: 1 }} d="M4 12.5l5 5L20 6.5" initial={{ pathLength: 0 }} transition={{ duration: 0.3, ease: "easeOut" }} />
-              </svg>
+            <span className="tr-state is-paid">
+              <span aria-hidden="true" className="tr-paid">
+                <svg fill="none" height="14" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" viewBox="0 0 24 24" width="14">
+                  <motion.path animate={{ pathLength: 1 }} d="M4 12.5l5 5L20 6.5" initial={{ pathLength: 0 }} transition={{ duration: 0.3, ease: "easeOut" }} />
+                </svg>
+              </span>
+              Paid
             </span>
             {canManage && onUndo && (
               <button className="tr-undo" onClick={onUndo} type="button">Undo</button>
             )}
           </>
-        ) : canManage && onMarkPaid ? (
-          <motion.button
-            className="tr-mark"
-            onClick={() => {
-              haptic("paid");
-              onMarkPaid();
-            }}
-            type="button"
-            whileTap={{ scale: 0.94 }}
-          >
-            Mark paid
-          </motion.button>
         ) : (
-          <span className="tr-due">Due</span>
+          <>
+            <span className="tr-state">Due</span>
+            {canManage && onMarkPaid && (
+              <motion.button
+                className="tr-mark"
+                data-haptic="off"
+                onClick={() => {
+                  haptic("paid");
+                  onMarkPaid();
+                }}
+                type="button"
+                whileTap={{ scale: 0.94 }}
+              >
+                Mark paid
+              </motion.button>
+            )}
+          </>
         )}
       </div>
     </motion.div>

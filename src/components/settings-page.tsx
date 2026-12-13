@@ -1,8 +1,17 @@
 "use client";
 
-import { Check, Download, LogOut, Smartphone } from "lucide-react";
+import { BadgeCheck, Download, LogOut, Moon, Sun, Users, Vibrate } from "lucide-react";
+import { useSyncExternalStore } from "react";
+import { useTheme } from "@/components/theme-toggle";
 import { usePwaInstall } from "@/hooks/use-pwa-install";
+import { getHapticsEnabled, haptic, setHapticsEnabled, subscribeHaptics } from "@/lib/haptics";
 import type { AuthUser, GroupSummary } from "@/lib/workspace-types";
+
+function displayName(user: AuthUser | null): string {
+  const local = user?.email?.split("@")[0] ?? "";
+  const cleaned = local.replace(/[._-]+/g, " ").trim();
+  return cleaned ? cleaned[0].toUpperCase() + cleaned.slice(1) : "Scorekeeper";
+}
 
 export default function SettingsPage({
   playerCount,
@@ -16,63 +25,101 @@ export default function SettingsPage({
   onSignOut: () => Promise<void>;
 }) {
   const { canPromptInstall, isStandalone, isIos, triggerInstall } = usePwaInstall();
+  const { theme, setTheme } = useTheme();
+  const hapticsOn = useSyncExternalStore(subscribeHaptics, getHapticsEnabled, () => true);
+  const name = displayName(user);
 
-  const installCard = (
-    <div className="notice-panel">
-      <h2>INSTALL MOBILE APP</h2>
-      <div className="setting-row">
-        <div>
-          <strong>Install SmashTrack on your phone</strong>
-          <span>
-            {isStandalone
-              ? "Running in standalone app mode."
-              : isIos
-                ? "On iPhone/iPad Safari, tap Share and choose “Add to Home Screen”."
-                : "Install to your Android home screen for full-screen courtside launch."}
-          </span>
+  return (
+    <div className="st">
+      <h1 className="st-title">Settings</h1>
+
+      <section aria-label="Your account" className="st-profile">
+        <span aria-hidden="true" className="st-avatar">{name[0]}</span>
+        <div className="st-profile-text">
+          <strong>{name}</strong>
+          <span>{user?.email ?? "Not signed in"}</span>
         </div>
-        <div className="setting-controls">
-          {isStandalone ? (
-            <span className="setting-value"><Check size={14} /> Installed</span>
-          ) : canPromptInstall ? (
-            <button className="button button-primary" onClick={() => void triggerInstall()} type="button">
-              <Download size={14} />Install app
+      </section>
+
+      <section aria-labelledby="st-prefs" className="st-card">
+        <h2 id="st-prefs">Preferences</h2>
+
+        <div className="st-row">
+          <div className="st-row-text">
+            <strong>Appearance</strong>
+            <span>Light for daytime courts, dark for the evening.</span>
+          </div>
+          <div aria-label="Appearance" className="st-segment" role="group">
+            <button aria-pressed={theme === "light"} onClick={() => setTheme("light")} type="button">
+              <Sun aria-hidden="true" size={14} />Light
             </button>
-          ) : (
-            <span className="setting-value"><Smartphone size={14} /> {isIos ? "Safari → Add to Home Screen" : "Browser menu → Install app"}</span>
+            <button aria-pressed={theme === "dark"} onClick={() => setTheme("dark")} type="button">
+              <Moon aria-hidden="true" size={14} />Dark
+            </button>
+          </div>
+        </div>
+
+        <div className="st-row">
+          <div className="st-row-text">
+            <strong><Vibrate aria-hidden="true" size={14} />Haptic feedback</strong>
+            <span>A light tap you can feel on buttons and results.</span>
+          </div>
+          <button
+            aria-checked={hapticsOn}
+            aria-label="Haptic feedback"
+            className="st-switch"
+            data-haptic="off"
+            onClick={() => {
+              setHapticsEnabled(!hapticsOn);
+              if (!hapticsOn) haptic("tap");
+            }}
+            role="switch"
+            type="button"
+          >
+            <span aria-hidden="true" />
+          </button>
+        </div>
+      </section>
+
+      <section aria-labelledby="st-workspace" className="st-card">
+        <h2 id="st-workspace">Workspace</h2>
+        <div className="st-stats">
+          <div>
+            <span><BadgeCheck aria-hidden="true" size={14} />Name</span>
+            <strong>{activeGroup?.name ?? "My SmashTrack"}</strong>
+          </div>
+          <div>
+            <span><Users aria-hidden="true" size={14} />Players</span>
+            <strong>{playerCount}</strong>
+          </div>
+        </div>
+        <p className="st-note">Your players, sessions, matches and settlements sync to this account.</p>
+      </section>
+
+      <section aria-labelledby="st-install" className="st-card">
+        <h2 id="st-install">Install on your phone</h2>
+        <div className="st-row">
+          <div className="st-row-text">
+            <strong>{isStandalone ? "Installed" : "Add SmashTrack to your home screen"}</strong>
+            <span>
+              {isStandalone
+                ? "You're running the full-screen app."
+                : isIos
+                  ? "In Safari, tap Share, then Add to Home Screen."
+                  : "Launch full screen from your home screen, courtside."}
+            </span>
+          </div>
+          {!isStandalone && canPromptInstall && (
+            <button className="button button-primary st-action" onClick={() => void triggerInstall()} type="button">
+              <Download size={14} />Install
+            </button>
           )}
         </div>
-      </div>
+      </section>
+
+      <button className="st-signout" onClick={() => void onSignOut()} type="button">
+        <LogOut aria-hidden="true" size={16} />Sign out
+      </button>
     </div>
-  );
-  return (
-    <>
-      <div className="page-heading">
-        <div><p className="eyebrow">ACCOUNT & APP</p><h1>SETTINGS</h1><p>Manage your account and mobile installation.</p></div>
-        <button className="button button-secondary" onClick={onSignOut} type="button">
-          <LogOut size={14} />Sign out
-        </button>
-      </div>
-
-      <div className="settings-stack">
-        {installCard}
-
-        <div className="notice-panel">
-          <h2>ACCOUNT & WORKSPACE</h2>
-          <div className="setting-row">
-            <div><strong>Signed in as</strong><span>Authenticated via Supabase Auth</span></div>
-            <div className="setting-value">{user?.email ?? "—"}</div>
-          </div>
-          <div className="setting-row">
-            <div><strong>Workspace</strong><span>Your players, sessions, matches, and ledgers are synced to your account.</span></div>
-            <div className="setting-value">{activeGroup?.name ?? "My SmashTrack"}</div>
-          </div>
-          <div className="setting-row">
-            <div><strong>Players in roster</strong><span>Active and inactive players saved to your scorebook.</span></div>
-            <div className="setting-value">{playerCount}</div>
-          </div>
-        </div>
-      </div>
-    </>
   );
 }

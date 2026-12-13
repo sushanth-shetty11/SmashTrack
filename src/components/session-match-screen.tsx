@@ -2,19 +2,18 @@
 
 import {
   ArrowLeft,
+  ArrowRight,
   Check,
   Dices,
+  Pause,
   Pencil,
   Plus,
-  RotateCcw,
-  Shuffle,
   Sparkles,
   Trash2,
   Trophy,
   X,
 } from "lucide-react";
-import { buildRematchTeams, teamsAreFree, type RematchKind } from "@/lib/rematch";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, LayoutGroup, animate, motion, useMotionValue, useTransform } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import ConfirmDialog from "@/components/confirm-dialog";
 import Confetti from "@/components/confetti";
@@ -169,6 +168,24 @@ type MatchOutcomeSnapshot =
   };
 
 /** Compact mobile-first Match Screen: Setup, Winner + Optional Game Points, Visual Balance Bars & Match History. */
+/** Whole-rupee amount with an explicit sign, e.g. +₹40, −₹20, ₹0. */
+function signedPaise(paise: number): string {
+  if (paise > 0) return `+${formatPaise(paise)}`;
+  if (paise < 0) return `−${formatPaise(Math.abs(paise))}`;
+  return formatPaise(0);
+}
+
+/** A number that counts from its old value to its new one, so a changed payout is seen, not just read. */
+function CountUp({ paise, from = paise }: { paise: number; from?: number }) {
+  const value = useMotionValue(from);
+  const text = useTransform(value, (v) => signedPaise(Math.round(v / 100) * 100));
+  useEffect(() => {
+    const controls = animate(value, paise, { delay: 0.25, duration: 0.8, ease: [0.22, 1, 0.36, 1] });
+    return () => controls.stop();
+  }, [paise, value]);
+  return <motion.span>{text}</motion.span>;
+}
+
 export default function SessionMatchScreen({
   onViewPlayer,
   canManage,
@@ -481,7 +498,7 @@ export default function SessionMatchScreen({
     await startMatchWith(validDraftA, validDraftB, amountPaise);
   }
 
-  /** Create and start a match from these teams. Shared by the team picker and the one-tap rematch buttons. */
+  /** Create and start a match from these teams. */
   async function startMatchWith(teamA: string[], teamB: string[], amountPaise: number) {
     if (!canManage || startingMatchRef.current) return;
     startingMatchRef.current = true;
@@ -704,17 +721,6 @@ export default function SessionMatchScreen({
     [lastNonAbandonedMatch],
   );
 
-  /** Start the next match straight away from a finished one, with the same teams or partners swapped. */
-  function handleQuickRematch(match: MatchRecord, kind: RematchKind) {
-    const teams = buildRematchTeams(match, kind);
-    if (!teams) return;
-    if (!teamsAreFree(teams, livePlayerIds)) {
-      setError("Someone from these teams is on court in another live match.");
-      return;
-    }
-    void startMatchWith(teams.teamA, teams.teamB, getMatchStakePerPlayerPaise(match));
-  }
-
   return (
     <div className="match-screen-shell">
       <Confetti burst={confettiBurst} />
@@ -887,8 +893,16 @@ export default function SessionMatchScreen({
               .filter((player) => sittingOutIds.includes(player.id) && !livePlayerIds.has(player.id))
               .sort((a, b) => a.name.localeCompare(b.name));
 
+            const tileMotion = {
+              animate: { opacity: 1, scale: 1 },
+              exit: { opacity: 0, scale: 0.94, transition: { duration: 0.12 } },
+              initial: { opacity: 0, scale: 0.94 },
+              layout: true,
+              transition: { damping: 30, stiffness: 420, type: "spring" as const },
+            };
+
             return (
-              <>
+              <LayoutGroup id="player-pool">
                 <div className="waiting-pool-section compact">
                   <div className="waiting-pool-head">
                     <strong>Tap to add to Team {activeSide}</strong>
@@ -899,7 +913,7 @@ export default function SessionMatchScreen({
                       {sittingOutPlayers.length > 0 ? "Everyone else is sitting out below." : "All checked-in players are assigned."}
                     </p>
                   ) : (
-                    <div className="waiting-chips-grid compact">
+                    <div className="pool-grid">
                       <AnimatePresence initial={false}>
                         {activePoolPlayers.map((player) => {
                           const onLiveCourt = livePlayerIds.has(player.id);
@@ -907,14 +921,12 @@ export default function SessionMatchScreen({
                           const restedLast = Boolean(lastNonAbandonedMatch && !lastMatchPlayerIds.has(player.id) && !onLiveCourt);
                           return (
                             <motion.div
-                              animate={{ opacity: 1, scale: 1 }}
-                              className="waiting-chip-wrap"
-                              exit={{ opacity: 0, scale: 0.92 }}
-                              initial={{ opacity: 0, scale: 0.94 }}
+                              {...tileMotion}
+                              className={`pool-tile${onLiveCourt ? " is-busy" : ""}`}
                               key={player.id}
-                              layout
-                              transition={{ damping: 28, stiffness: 400, type: "spring" }}
+                              layoutId={`pool-${player.id}`}
                             >
+                              <>
                               <WaitingPlayerChip
                                 canManage={canManage}
                                 name={player.name}
@@ -931,13 +943,15 @@ export default function SessionMatchScreen({
                               {!onLiveCourt && (
                                 <button
                                   aria-label={`Mark ${player.name} as sitting out`}
-                                  className="status-pill-toggle is-sitout"
+                                  className="pool-toggle"
                                   onClick={() => toggleSitOut(player.id)}
+                                  title="Sit out"
                                   type="button"
                                 >
-                                  Sit out
+                                  <Pause aria-hidden="true" size={15} />
                                 </button>
                               )}
+                              </>
                             </motion.div>
                           );
                         })}
@@ -947,39 +961,41 @@ export default function SessionMatchScreen({
                 </div>
 
                 {sittingOutPlayers.length > 0 && (
-                  <div className="sitting-out-strip">
+                  <div className="waiting-pool-section compact">
                     <div className="waiting-pool-head">
                       <strong>Sitting out</strong>
                       <span>{sittingOutPlayers.length} paused</span>
                     </div>
-                    <div className="sitting-out-chips">
+                    <div className="pool-grid">
                       <AnimatePresence initial={false}>
                         {sittingOutPlayers.map((player) => (
                           <motion.div
-                            animate={{ opacity: 1, scale: 1 }}
-                            className="sitting-out-chip"
-                            exit={{ opacity: 0, scale: 0.92 }}
-                            initial={{ opacity: 0, scale: 0.94 }}
+                            {...tileMotion}
+                            className="pool-tile is-paused"
                             key={player.id}
-                            layout
-                            transition={{ damping: 28, stiffness: 400, type: "spring" }}
+                            layoutId={`pool-${player.id}`}
                           >
-                            <span>{player.name}</span>
+                            <>
+                            <span className="pool-paused-name">
+                              <span>{player.name}</span>
+                              <small>Paused</small>
+                            </span>
                             <button
                               aria-label={`Rejoin ${player.name} to available pool`}
-                              className="status-pill-toggle is-rejoin"
+                              className="pool-toggle is-rejoin"
                               onClick={() => toggleSitOut(player.id)}
                               type="button"
                             >
                               Rejoin
                             </button>
+                            </>
                           </motion.div>
                         ))}
                       </AnimatePresence>
                     </div>
                   </div>
                 )}
-              </>
+              </LayoutGroup>
             );
           })()}
 
@@ -1191,37 +1207,45 @@ export default function SessionMatchScreen({
                   )}
                 </div>
 
-                {/* Aligned Side-by-Side Team A (Teal) vs Team B (Purple) Scoreboard */}
-                <div className="match-scoreboard-grid">
-                  <div className={`match-scoreboard-card side-a${winnerSide === "A" ? " is-winner" : ""}`}>
-                    <div className="scoreboard-card-head">
-                      <span className="team-tag-a">Team A</span>
-                      {winnerSide === "A" && <span className="winner-chip-green"><Trophy size={11} />Won</span>}
-                    </div>
-                    <strong className="scoreboard-names">{teamANames}</strong>
-                    <div className="scoreboard-card-foot">
-                      {scoreSummary ? (
-                        <span className="scoreboard-games">{scoreSummary.gamesA} {scoreSummary.gamesA === 1 ? "game" : "games"} · {scoreSummary.pointsA} pts</span>
-                      ) : (
-                        <span className="scoreboard-games">{winnerSide === "A" ? "Winner" : "Runner-up"}</span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className={`match-scoreboard-card side-b${winnerSide === "B" ? " is-winner" : ""}`}>
-                    <div className="scoreboard-card-head">
-                      <span className="team-tag-b">Team B</span>
-                      {winnerSide === "B" && <span className="winner-chip-green"><Trophy size={11} />Won</span>}
-                    </div>
-                    <strong className="scoreboard-names">{teamBNames}</strong>
-                    <div className="scoreboard-card-foot">
-                      {scoreSummary ? (
-                        <span className="scoreboard-games">{scoreSummary.gamesB} {scoreSummary.gamesB === 1 ? "game" : "games"} · {scoreSummary.pointsB} pts</span>
-                      ) : (
-                        <span className="scoreboard-games">{winnerSide === "B" ? "Winner" : "Runner-up"}</span>
-                      )}
-                    </div>
-                  </div>
+                <div className="result-board">
+                  {(["A", "B"] as const).map((side) => {
+                    const won = winnerSide === side;
+                    const names = side === "A" ? teamANames : teamBNames;
+                    const games = scoreSummary ? (side === "A" ? scoreSummary.gamesA : scoreSummary.gamesB) : null;
+                    const points = scoreSummary ? (side === "A" ? scoreSummary.pointsA : scoreSummary.pointsB) : null;
+                    return (
+                      <motion.div
+                        animate={{ opacity: 1, y: 0 }}
+                        className={`result-team side-${side.toLowerCase()}${won ? " is-winner" : " is-loser"}`}
+                        initial={{ opacity: 0, y: 10 }}
+                        key={side}
+                        transition={{ delay: won ? 0.05 : 0.15, duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                      >
+                        <i aria-hidden="true" className="result-dot" />
+                        <span className="result-team-text">
+                          <strong>
+                            {names}
+                            {won && (
+                              <motion.span
+                                animate={{ opacity: 1, rotate: 0, scale: 1 }}
+                                className="result-trophy"
+                                initial={{ opacity: 0, rotate: -25, scale: 0.2 }}
+                                transition={{ damping: 12, delay: 0.35, stiffness: 260, type: "spring" }}
+                              >
+                                <Trophy aria-hidden="true" size={15} />
+                              </motion.span>
+                            )}
+                          </strong>
+                          <small>Team {side}{points !== null ? ` · ${points} pts` : ""}</small>
+                        </span>
+                        {games !== null ? (
+                          <b className="result-games">{games}</b>
+                        ) : (
+                          <span className={`result-tag ${won ? "is-won" : "is-lost"}`}>{won ? "Won" : "Lost"}</span>
+                        )}
+                      </motion.div>
+                    );
+                  })}
                 </div>
 
                 {/* Aligned Game-by-Game Score Breakdown */}
@@ -1272,48 +1296,50 @@ export default function SessionMatchScreen({
               />
             )}
 
-            {/* Team-Grouped Session Record (Team A Teal card + Team B Purple card) */}
+            {/* Session record: what this match did to each player's money and balance. */}
             {participantRecords.length > 0 && (
-              <div className="match-session-standings-card">
+              <div className="record-card">
                 <div className="waiting-pool-head">
                   <strong>Session record</strong>
-                  <span>{scoreSummary ? "W–L · Match pt diff" : "Updated W–L"}</span>
+                  <span>{stake > 0 ? "This match → balance" : "Wins and losses"}</span>
                 </div>
-                <div className="team-record-groups">
-                  {(["A", "B"] as const).map((side) => {
-                    const group = participantRecords.filter((item) => item.side === side);
-                    const won = side === winnerSide;
-                    const diff = group[0]?.pointDiff ?? null;
-                    return (
-                      <div className={`team-record-group is-${side.toLowerCase()}`} key={side}>
-                        <div className="team-record-group-head">
-                          <span className={side === "A" ? "team-tag-a" : "team-tag-b"}>Team {side}</span>
-                          {diff !== null ? (
-                            <span className={`point-diff-pill ${diff > 0 ? "is-pos" : diff < 0 ? "is-neg" : ""}`}>
-                              {diff > 0 ? `+${diff}` : diff} pts
-                            </span>
+                <ul className="record-list">
+                  {[...participantRecords]
+                    .sort((x, y) => Number(y.won) - Number(x.won) || x.name.localeCompare(y.name))
+                    .map((item, index) => {
+                      const wins = item.standing?.wins ?? (item.won ? 1 : 0);
+                      const losses = item.standing?.losses ?? (item.won ? 0 : 1);
+                      const delta = stake > 0 ? (item.won ? stake : -stake) : 0;
+                      const after = item.standing?.netPaise ?? delta;
+                      const before = after - delta;
+                      return (
+                        <motion.li
+                          animate={{ opacity: 1, x: 0 }}
+                          className={`record-row ${item.won ? "is-won" : "is-lost"}`}
+                          initial={{ opacity: 0, x: -10 }}
+                          key={item.playerId}
+                          transition={{ delay: 0.2 + index * 0.07, duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                        >
+                          <span className="record-who">
+                            <strong>{item.name}</strong>
+                            <small>{wins}W–{losses}L this session</small>
+                          </span>
+                          {stake > 0 ? (
+                            <>
+                              <span className="record-delta">{signedPaise(delta)}</span>
+                              <span className="record-balance" aria-label={`Balance ${signedPaise(before)} to ${signedPaise(after)}`}>
+                                <span className="record-before">{signedPaise(before)}</span>
+                                <ArrowRight aria-hidden="true" size={12} />
+                                <b className={after > 0 ? "is-up" : after < 0 ? "is-down" : ""}><CountUp from={before} paise={after} /></b>
+                              </span>
+                            </>
                           ) : (
-                            <span className={`match-result-tag ${won ? "is-won" : "is-lost"}`}>
-                              {won ? "Won" : "Lost"}
-                            </span>
+                            <span className={`result-tag ${item.won ? "is-won" : "is-lost"}`}>{item.won ? "Won" : "Lost"}</span>
                           )}
-                        </div>
-                        <div className="team-record-members">
-                          {group.map((item) => {
-                            const wins = item.standing?.wins ?? (item.won ? 1 : 0);
-                            const losses = item.standing?.losses ?? (item.won ? 0 : 1);
-                            return (
-                              <div className="team-record-member-row" key={item.playerId}>
-                                <strong>{item.name}</strong>
-                                <span className="record-wl-pill">{wins}W–{losses}L</span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                        </motion.li>
+                      );
+                    })}
+                </ul>
               </div>
             )}
 
@@ -1333,32 +1359,6 @@ export default function SessionMatchScreen({
                 >
                   <Trash2 size={12} />Remove
                 </button>
-              </div>
-            )}
-
-            {canManage && !isRemoved && displayMatch && liveMatches.length < 2 && session.status !== "completed" && session.status !== "cancelled" && (
-              <div aria-label={`Next match after #${matchNumber}`} className="rematch-strip" role="group">
-                <span className="rematch-label">Play again</span>
-                <div className="rematch-options">
-                  <button
-                    className="rematch-btn"
-                    disabled={isStartingMatch}
-                    onClick={() => handleQuickRematch(displayMatch, "same")}
-                    type="button"
-                  >
-                    <RotateCcw aria-hidden="true" size={14} />Same teams
-                  </button>
-                  {format === "2v2" && (
-                    <button
-                      className="rematch-btn"
-                      disabled={isStartingMatch}
-                      onClick={() => handleQuickRematch(displayMatch, "swap")}
-                      type="button"
-                    >
-                      <Shuffle aria-hidden="true" size={14} />Swap partners
-                    </button>
-                  )}
-                </div>
               </div>
             )}
 

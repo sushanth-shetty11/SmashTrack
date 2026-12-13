@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildLeaderboard, filterMatchesForPeriod, filterMatchesForScope } from "./leaderboard";
+import { buildLeaderboard, filterMatchesForPeriod, filterMatchesForScope, rankMovement } from "./leaderboard";
 import type { MatchRecord } from "./matches";
 
 let counter = 0;
@@ -78,4 +78,71 @@ test("session scope keeps only that session's completed matches", () => {
   const kept = filterMatchesForScope([first, second], `session:${second.sessionId}`);
   assert.equal(kept.length, 1);
   assert.equal(kept[0].id, second.id);
+});
+
+
+test("adds up money won and lost on stakes", () => {
+  const ms = [match(["a"], ["b"], "A", day(1)), match(["a"], ["b"], "A", day(2)), match(["a"], ["b"], "B", day(3))];
+  const board = buildLeaderboard(["a", "b"], ms);
+  assert.equal(board.rows.find((row) => row.playerId === "a")!.netPaise, 1000);
+  assert.equal(board.rows.find((row) => row.playerId === "b")!.netPaise, -1000);
+  assert.equal(board.topEarner?.playerId, "a");
+});
+
+test("records head to head between opponents and keeps the busiest rivalries", () => {
+  const ms = [
+    match(["a"], ["b"], "A", day(1)),
+    match(["a"], ["b"], "B", day(2)),
+    match(["a"], ["b"], "A", day(3)),
+    match(["a"], ["c"], "A", day(4)),
+  ];
+  const { rivalries } = buildLeaderboard(["a", "b", "c"], ms);
+  assert.equal(rivalries.length, 1); // a v c met only once
+  const [rivalry] = rivalries;
+  assert.deepEqual(rivalry.playerIds, ["a", "b"]);
+  assert.deepEqual([rivalry.winsA, rivalry.winsB, rivalry.played], [2, 1, 3]);
+});
+
+test("doubles partners never count as rivals", () => {
+  const ms = [match(["a", "b"], ["c", "d"], "A", day(1)), match(["a", "b"], ["c", "d"], "A", day(2))];
+  const pairs = buildLeaderboard(["a", "b", "c", "d"], ms).rivalries.map((r) => r.playerIds.join(""));
+  assert.ok(!pairs.includes("ab") && !pairs.includes("cd"));
+  assert.ok(pairs.includes("ac"));
+});
+
+test("describes the throne race and a streak worth calling out", () => {
+  const ms = [
+    match(["a"], ["b"], "A", day(1)),
+    match(["a"], ["b"], "A", day(2)),
+    match(["a"], ["b"], "A", day(3)),
+    match(["a"], ["b"], "B", day(4)),
+    match(["a"], ["b"], "A", day(5)),
+  ];
+  const board = buildLeaderboard(["a", "b"], ms);
+  assert.equal(board.throne?.leaderId, "a");
+  assert.equal(board.throne?.challengerId, "b");
+  assert.equal(board.throne?.winsToLevel, 3);
+  assert.ok(Math.round(board.throne!.leadPoints!) === 60);
+  assert.equal(board.streakCall, null); // the latest results are a loss then a win: no run of 3 to call out
+});
+
+test("calls out a long current streak", () => {
+  const ms = [1, 2, 3, 4].map((n) => match(["a"], ["b"], "A", day(n)));
+  assert.deepEqual(buildLeaderboard(["a", "b"], ms).streakCall, { playerId: "a", streak: 4, kind: "win" });
+  const losing = buildLeaderboard(["b", "a"], ms).rows.find((row) => row.playerId === "b")!;
+  assert.equal(losing.currentStreak, -4);
+});
+
+test("shows who climbed or fell since the latest session", () => {
+  const s1 = "00000000-0000-4000-8000-000000000001";
+  const s2 = "00000000-0000-4000-8000-000000000002";
+  const inSession = (m: MatchRecord, sessionId: string) => ({ ...m, sessionId });
+  const ms = [
+    inSession(match(["a"], ["b"], "A", day(1)), s1), inSession(match(["a"], ["b"], "A", day(2)), s1), inSession(match(["a"], ["b"], "A", day(3)), s1),
+    inSession(match(["a"], ["b"], "B", day(4)), s2), inSession(match(["a"], ["b"], "B", day(5)), s2), inSession(match(["a"], ["b"], "B", day(6)), s2), inSession(match(["a"], ["b"], "B", day(7)), s2),
+  ];
+  const move = rankMovement(["a", "b"], ms, 3);
+  assert.equal(move.get("b"), 1);
+  assert.equal(move.get("a"), -1);
+  assert.equal(rankMovement(["a", "b"], ms.slice(0, 3), 3).size, 0);
 });

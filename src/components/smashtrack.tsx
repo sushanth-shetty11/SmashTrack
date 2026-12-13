@@ -96,7 +96,7 @@ export default function SmashTrack({
   const { players, sessions, matches, bettingPayments } = bootstrap.data;
 
   const [search, setSearch] = useState("");
-  const { route, pageDirection, commitRoute } = useAppRoute(initialRoute, () => setSearch(""));
+  const { route, pageDirection, commitRoute, goBack } = useAppRoute(initialRoute, () => setSearch(""));
   const swipeOffset = useMotionValue(0);
   const backRoute = parentRoute(route);
   const section = route.section === "dashboard" ? "sessions" : route.section;
@@ -153,6 +153,15 @@ export default function SmashTrack({
   });
 
   const activePlayers = useMemo(() => players.filter((player) => player.isActive), [players]);
+  const playedPlayerIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!sessionEditingRecord) return ids;
+    for (const match of matches) {
+      if (match.sessionId !== sessionEditingRecord.id || match.status === "abandoned") continue;
+      for (const id of [...match.teamAPlayerIds, ...match.teamBPlayerIds]) ids.add(id);
+    }
+    return ids;
+  }, [matches, sessionEditingRecord]);
   const filteredPlayers = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
     return players
@@ -464,8 +473,8 @@ export default function SmashTrack({
       playersConfirmed: editingSession?.playersConfirmed ?? draft.playerIds.length >= 2,
       workflowStep: editingSession?.workflowStep ?? (draft.playerIds.length >= 2 ? "teams" : "players"),
       lastMatchFormat: editingSession?.lastMatchFormat ?? "2v2",
-      draftTeamAPlayerIds: editingSession?.draftTeamAPlayerIds ?? [],
-      draftTeamBPlayerIds: editingSession?.draftTeamBPlayerIds ?? [],
+      draftTeamAPlayerIds: (editingSession?.draftTeamAPlayerIds ?? []).filter((id) => draft.playerIds.includes(id)),
+      draftTeamBPlayerIds: (editingSession?.draftTeamBPlayerIds ?? []).filter((id) => draft.playerIds.includes(id)),
       draftBettingPairs: editingSession?.draftBettingPairs ?? [],
       courtPayments: editingSession?.courtPayments ?? [],
       createdAt: editingSession?.createdAt ?? new Date().toISOString(),
@@ -602,7 +611,7 @@ export default function SmashTrack({
               onAddPlayer={openAddPlayer}
               onEditPlayer={openEditPlayer}
               onRequestDeletePlayer={requestDeletePlayer}
-              onSelectPlayer={(playerId) => commitRoute({ section: "players", playerId })}
+              onSelectPlayer={(playerId) => (playerId ? commitRoute({ section: "players", playerId }) : goBack(backRoute))}
               onGoToSessions={() => navigate("sessions")}
               storageError={storageError}
               bettingPayments={bettingPayments}
@@ -664,7 +673,7 @@ export default function SmashTrack({
             <LeaderboardPage
               matches={matches}
               onGoToSessions={() => navigate("sessions")}
-              onSelectPlayer={(playerId) => commitRoute({ section: "players", playerId })}
+              onSelectPlayer={(playerId) => commitRoute({ section: "players", playerId }, "push", { rememberOrigin: true })}
               players={players}
               sessions={sessions}
             />
@@ -710,7 +719,7 @@ export default function SmashTrack({
         enabled={backRoute !== null}
         offset={swipeOffset}
         onBack={() => {
-          if (backRoute) commitRoute(backRoute, "replace");
+          goBack(backRoute);
         }}
       />
 
@@ -773,6 +782,7 @@ export default function SmashTrack({
       {sessionEditorOpen && (
         <SessionEditorModal
           activePlayers={activePlayers}
+          playedPlayerIds={playedPlayerIds}
           bookerName={sessionBookerName}
           draft={sessionEditorDraft}
           editingSession={sessionEditingRecord}

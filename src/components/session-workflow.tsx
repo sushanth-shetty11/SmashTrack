@@ -5,7 +5,8 @@ import {
   ArrowUpDown,
   CalendarDays,
   Check,
-  ChevronRight,
+  ChevronDown,
+  AlertTriangle,
   Eye,
   Flag,
   Pencil,
@@ -13,16 +14,16 @@ import {
   Trash2,
   Trophy,
   UserPlus,
-  X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import EmptyState from "@/components/empty-state";
 import ConfirmDialog from "@/components/confirm-dialog";
 import PlayerStatsReport from "@/components/player-stats-report";
 import PlayerSuggestionInput from "@/components/player-suggestion-input";
 import SessionMatchScreen, { describeStanding, type StandingRow } from "@/components/session-match-screen";
 import SessionSummaryView from "@/components/session-summary-view";
+import { useCollapseOnScroll } from "@/hooks/use-collapse-on-scroll";
 import { useScrolledDown } from "@/hooks/use-scroll-direction";
 import type { ToastTone } from "@/hooks/use-toast";
 import {
@@ -196,6 +197,13 @@ export default function SessionWorkflow({
 
 
   const [showAddPlayerInput, setShowAddPlayerInput] = useState(false);
+  // Collapsed by default: the matches are the main content here. It folds itself away again on scroll.
+  const [playersOpen, setPlayersOpen] = useState(false);
+  const collapsePlayers = useCallback(() => {
+    setPlayersOpen(false);
+    setShowAddPlayerInput(false);
+  }, []);
+  useCollapseOnScroll(playersOpen, collapsePlayers);
   const [inlinePlayerName, setInlinePlayerName] = useState("");
   const [inlinePlayerError, setInlinePlayerError] = useState("");
   const [error, setError] = useState("");
@@ -238,25 +246,6 @@ export default function SessionWorkflow({
       draftTeamBPlayerIds: [],
       draftBettingPairs: [],
     });
-  }
-
-  /** A player can leave the session until they have played a match in it. */
-  function canRemoveFromSession(playerId: string) {
-    if (!canManage || session.status === "completed" || session.status === "cancelled") return false;
-    if (playerId === session.bookedByPlayerId) return false;
-    return !sessionMatches.some(
-      (match) => match.status !== "abandoned" && (match.teamAPlayerIds.includes(playerId) || match.teamBPlayerIds.includes(playerId)),
-    );
-  }
-
-  function handleRemoveFromSession(playerId: string) {
-    if (!canRemoveFromSession(playerId)) return;
-    void updateSession({
-      playerIds: session.playerIds.filter((id) => id !== playerId),
-      draftTeamAPlayerIds: session.draftTeamAPlayerIds?.filter((id) => id !== playerId) ?? [],
-      draftTeamBPlayerIds: session.draftTeamBPlayerIds?.filter((id) => id !== playerId) ?? [],
-    });
-    onNotify(`${playerName(playerId)} removed from this session.`);
   }
 
   function handleSelectExistingRosterPlayer(player: Player) {
@@ -523,11 +512,25 @@ export default function SessionWorkflow({
         <>
           <section className="workflow-panel compact-panel" aria-label="Session players">
             <div className="compact-panel-head">
-              <h2>Players ({standingsRows.length})</h2>
+              <h2 className="pc-title">
+                <button
+                  aria-controls="session-players-body"
+                  aria-expanded={playersOpen}
+                  className="pc-toggle"
+                  onClick={() => (playersOpen ? collapsePlayers() : setPlayersOpen(true))}
+                  type="button"
+                >
+                  <span>Players ({standingsRows.length})</span>
+                  <ChevronDown aria-hidden="true" className={`pc-chevron${playersOpen ? " is-open" : ""}`} size={16} />
+                </button>
+              </h2>
               {canManage && (
                 <button
                   className="flat-text-action"
-                  onClick={() => setShowAddPlayerInput((prev) => !prev)}
+                  onClick={() => {
+                    setPlayersOpen(true);
+                    setShowAddPlayerInput((prev) => !prev);
+                  }}
                   type="button"
                 >
                   <UserPlus size={13} />{showAddPlayerInput ? "Close" : "+ Player"}
@@ -535,6 +538,29 @@ export default function SessionWorkflow({
               )}
             </div>
 
+            {!playersOpen && (
+              <ul aria-label="Net balance per player" className="pc-summary">
+                {[...standingsRows]
+                  .sort((x, y) => y.netPaise - x.netPaise || x.name.localeCompare(y.name))
+                  .map((row) => (
+                    <li className={`pc-pill ${row.netPaise > 0 ? "is-up" : row.netPaise < 0 ? "is-down" : "is-even"}`} key={row.playerId}>
+                      <span className="pc-pill-name">{row.name}</span>
+                      <b>{describeStanding(row.netPaise).shortAmount}</b>
+                    </li>
+                  ))}
+              </ul>
+            )}
+
+            <AnimatePresence initial={false}>
+              {playersOpen && (
+                <motion.div
+                  animate={{ opacity: 1, height: "auto" }}
+                  exit={{ opacity: 0, height: 0 }}
+                  id="session-players-body"
+                  initial={{ opacity: 0, height: 0 }}
+                  style={{ overflow: "hidden" }}
+                  transition={{ duration: 0.2 }}
+                >
             <AnimatePresence initial={false}>
               {showAddPlayerInput && canManage && (
                 <motion.div
@@ -575,8 +601,10 @@ export default function SessionWorkflow({
                         title={`${row.name}: ${row.wins}W–${row.losses}L`}
                         type="button"
                       >
-                        <span>{row.name}</span>
-                        {livePlayerIds.has(row.playerId) && <i aria-label="On court" className="pc-live" />}
+                        <span>
+                          <span className="pc-name-text">{row.name}</span>
+                          {livePlayerIds.has(row.playerId) && <i aria-label="On court" className="pc-live" />}
+                        </span>
                         <em className="pc-record">{row.wins}W–{row.losses}L</em>
                         <span aria-hidden="true" className="pc-bar">
                           {row.netPaise !== 0 && (
@@ -588,21 +616,13 @@ export default function SessionWorkflow({
                         </span>
                         <b className={`is-${standing.tone}`}>{standing.shortAmount}</b>
                       </button>
-                      {canRemoveFromSession(row.playerId) && (
-                        <button
-                          aria-label={`Remove ${row.name} from this session`}
-                          className="pc-remove"
-                          onClick={() => handleRemoveFromSession(row.playerId)}
-                          title="Remove from session"
-                          type="button"
-                        >
-                          <X size={12} />
-                        </button>
-                      )}
                     </li>
                   );
                 })}
             </ul>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </section>
 
           <section className="workflow-panel compact-panel session-matches-panel" aria-label="Session matches">
@@ -636,8 +656,9 @@ export default function SessionWorkflow({
                   const stake = getMatchStakePerPlayerPaise(match);
                   const isLive = match.status === "in_progress";
                   const isWon = match.status === "completed";
-                  const winnerNames = match.winningTeam === "A" ? teamANames : teamBNames;
                   const gSummary = summarizeGameScores(match.gameScores);
+                  const games = match.gameScores ?? [];
+                  const scoreDisagrees = Boolean(gSummary?.winnerHint && match.winningTeam && gSummary.winnerHint !== match.winningTeam);
 
                   return (
                     <button
@@ -654,34 +675,41 @@ export default function SessionWorkflow({
                       </div>
 
                       <div className="mc-teams">
-                        {([["A", teamANames, gSummary?.gamesA], ["B", teamBNames, gSummary?.gamesB]] as const).map(([side, names, games]) => (
-                          <div className={`mc-team side-${side.toLowerCase()}${isWon && match.winningTeam === side ? " is-winner" : ""}`} key={side}>
-                            <i aria-hidden="true" className="mc-dot" />
-                            <span className="mc-names">{names}</span>
-                            {isWon && match.winningTeam === side && <Trophy aria-label="Winner" size={14} />}
-                            {gSummary && <b className="mc-games">{games}</b>}
-                          </div>
-                        ))}
+                        {(["A", "B"] as const).map((side) => {
+                          const names = side === "A" ? teamANames : teamBNames;
+                          const won = isWon && match.winningTeam === side;
+                          const lost = isWon && match.winningTeam !== side;
+                          return (
+                            <div className={`mc-team side-${side.toLowerCase()}${won ? " is-winner" : ""}${lost ? " is-loser" : ""}`} key={side}>
+                              <i aria-hidden="true" className="mc-dot" />
+                              <span className="mc-names">
+                                {names}
+                                {won && <Trophy aria-hidden="true" className="mc-trophy" size={13} />}
+                              </span>
+                              {games.length > 0 && (
+                                <span className="mc-points" aria-label={`Game points for Team ${side}`}>
+                                  {games.map((game) => {
+                                    const mine = side === "A" ? game.teamAPoints : game.teamBPoints;
+                                    const theirs = side === "A" ? game.teamBPoints : game.teamAPoints;
+                                    return <span className={mine > theirs ? "is-game-won" : undefined} key={game.gameNumber}>{mine}</span>;
+                                  })}
+                                </span>
+                              )}
+                              {won && <span className="mc-money is-won">{stake > 0 ? `+${formatPaise(stake)}` : "Won"}</span>}
+                              {lost && <span className="mc-money is-lost">{stake > 0 ? `−${formatPaise(stake)}` : "Lost"}</span>}
+                            </div>
+                          );
+                        })}
                       </div>
 
-                      <div className="mc-foot">
-                        <div className="mc-chips">
-                          {isLive ? (
-                            <span className="mc-chip mc-chip-live">Tap to record the winner</span>
-                          ) : isWon ? (
-                            <>
-                              <span className="mc-chip mc-chip-win">{formatPaise(stake)} each to {winnerNames}</span>
-                              {gSummary && <span className="mc-chip">{gSummary.scoresLine}</span>}
-                              {gSummary && Math.abs(gSummary.pointsA - gSummary.pointsB) > 0 && (
-                                <span className="mc-chip">{Math.abs(gSummary.pointsA - gSummary.pointsB)} pt margin</span>
-                              )}
-                            </>
-                          ) : (
-                            <span className="mc-chip">Removed · ₹0</span>
-                          )}
-                        </div>
-                        <ChevronRight aria-hidden="true" size={15} />
-                      </div>
+                      {isLive && <p className="mc-note mc-note-live">Tap to record the winner</p>}
+                      {isWon && scoreDisagrees && gSummary && (
+                        <p className="mc-note mc-note-warn">
+                          <AlertTriangle aria-hidden="true" size={13} />
+                          Games favour Team {gSummary.winnerHint} ({gSummary.gamesLabel}), but Team {match.winningTeam} is marked the winner.
+                        </p>
+                      )}
+                      {!isLive && !isWon && <p className="mc-note">Removed · ₹0</p>}
                     </button>
                   );
                 })}

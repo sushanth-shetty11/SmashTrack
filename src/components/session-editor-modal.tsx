@@ -57,6 +57,7 @@ export default function SessionEditorModal({
   bookerName,
   error,
   activePlayers,
+  playedPlayerIds,
   onChangeBookerName,
   onPickExistingBooker,
   onContinueWithBooker,
@@ -72,6 +73,8 @@ export default function SessionEditorModal({
   bookerName: string;
   error: string;
   activePlayers: Player[];
+  /** Players who have already played a match in this session; they cannot be taken off it. */
+  playedPlayerIds: ReadonlySet<string>;
   onChangeBookerName: (name: string) => void;
   onPickExistingBooker: (player: Player) => void;
   onContinueWithBooker: (event: FormEvent<HTMLFormElement>) => void;
@@ -86,14 +89,13 @@ export default function SessionEditorModal({
 
   const hasCourtPayments = Boolean(editingSession?.courtPayments.length);
   const isActiveSession = editingSession?.status === "active";
-  const lockedExistingPlayerIds = new Set(isActiveSession ? editingSession?.playerIds ?? [] : []);
 
   function toggleAttendee(playerId: string) {
     if (!draft) return;
     if (playerId === draft.bookedByPlayerId) return;
     if (hasCourtPayments) return;
     const isSelected = draft.playerIds.includes(playerId);
-    if (isSelected && lockedExistingPlayerIds.has(playerId)) return;
+    if (isSelected && playedPlayerIds.has(playerId)) return;
     onUpdateDraft(
       "playerIds",
       isSelected
@@ -249,13 +251,13 @@ export default function SessionEditorModal({
                 <section className="sheet-section modal-players-section" aria-label="Players">
                   <div className="modal-players-heading">
                     <h3 className="sheet-section-title">Players · {draft.playerIds.length}</h3>
-                    <span>{isActiveSession ? "Tap to add late players" : "Tap to toggle"}</span>
+                    <span>{isActiveSession ? "Tap to add or remove · played players stay" : "Tap to toggle"}</span>
                   </div>
                   <div className="modal-player-chips">
                     {activePlayers.map((player) => {
                       const selected = draft.playerIds.includes(player.id);
                       const isBooker = player.id === draft.bookedByPlayerId;
-                      const isLocked = isBooker || hasCourtPayments || (selected && lockedExistingPlayerIds.has(player.id));
+                      const isLocked = isBooker || hasCourtPayments || (selected && playedPlayerIds.has(player.id));
                       return (
                         <button
                           aria-pressed={selected}

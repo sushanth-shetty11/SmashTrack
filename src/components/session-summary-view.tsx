@@ -1,8 +1,8 @@
 "use client";
 
 import { Check, Copy, Crown, Share2, Trash2 } from "lucide-react";
-import { motion } from "motion/react";
-import { useMemo, useState } from "react";
+import { animate, motion, useMotionValue, useTransform } from "motion/react";
+import { useEffect, useMemo, useState } from "react";
 import SettlementTransferRow from "@/components/settlement-transfer-row";
 import {
   formatPaise,
@@ -20,6 +20,27 @@ import {
   type BettingPayment,
 } from "@/lib/settlement";
 import { calculateSessionMvp, summarizeMatchBetting } from "@/lib/statistics";
+
+/** Counts a rupee amount (given in paise) up from zero the first time it appears. */
+function CountUpMoney({ paise, signed = false }: { paise: number; signed?: boolean }) {
+  const value = useMotionValue(0);
+  const text = useTransform(value, (v) => {
+    const whole = Math.round(v / 100) * 100;
+    const sign = signed ? (paise > 0 ? "+" : paise < 0 ? "-" : "") : "";
+    return `${sign}${formatPaise(Math.abs(whole))}`;
+  });
+  useEffect(() => {
+    const controls = animate(value, Math.abs(paise), { delay: 0.3, duration: 0.8, ease: [0.22, 1, 0.36, 1] });
+    return () => controls.stop();
+  }, [paise, value]);
+  return <motion.span>{text}</motion.span>;
+}
+
+const riseIn = (delay: number) => ({
+  animate: { opacity: 1, y: 0 },
+  initial: { opacity: 0, y: 14 },
+  transition: { delay, duration: 0.45, ease: [0.22, 1, 0.36, 1] as const },
+});
 
 export function SummaryMatchCard({
   match,
@@ -279,7 +300,7 @@ export default function SessionSummaryView({
 
   return (
     <section className="workflow-panel session-summary-panel ss">
-      <header className="ss-hero">
+      <motion.header className="ss-hero" {...riseIn(0)}>
         <div className="ss-hero-top">
           <div>
             <h2>{session.name}</h2>
@@ -298,9 +319,9 @@ export default function SessionSummaryView({
             {copiedCode ? <Check size={14} /> : <Copy size={14} />}
           </button>
         )}
-      </header>
+      </motion.header>
 
-      <section className="ss-block" aria-label="Standings">
+      <motion.section className="ss-block" aria-label="Standings" {...riseIn(0.1)}>
         <div className="ss-block-head">
           <h3>Standings</h3>
           <span>
@@ -313,7 +334,13 @@ export default function SessionSummaryView({
           {mvpResult.leaderboard.map((entry, index) => {
             const net = bettingStats.netBalances.get(entry.playerId) ?? 0;
             return (
-              <li className={mvpIds.has(entry.playerId) ? "is-mvp" : ""} key={entry.playerId}>
+              <motion.li
+                animate={{ opacity: 1, x: 0 }}
+                className={mvpIds.has(entry.playerId) ? "is-mvp" : ""}
+                initial={{ opacity: 0, x: -12 }}
+                key={entry.playerId}
+                transition={{ delay: 0.2 + index * 0.06, duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+              >
                 <span className="ss-rank">{index + 1}</span>
                 <span className="ss-player">
                   <strong>
@@ -323,15 +350,15 @@ export default function SessionSummaryView({
                   <small>{entry.matchesPlayed} played · {entry.wins}W–{entry.matchesPlayed - entry.wins}L</small>
                 </span>
                 <b className={`ss-net ${net > 0 ? "is-getting" : net < 0 ? "is-giving" : ""}`}>
-                  {net > 0 ? "+" : net < 0 ? "-" : ""}{formatPaise(Math.abs(net))}
+                  <CountUpMoney paise={net} signed />
                 </b>
-              </li>
+              </motion.li>
             );
           })}
         </ol>
-      </section>
+      </motion.section>
 
-      <section className="ss-block" aria-label="Settle up">
+      <motion.section className="ss-block" aria-label="Settle up" {...riseIn(0.2)}>
         <div className="ss-block-head">
           <h3>Settle up</h3>
           <button className="flat-text-action share-split-btn" onClick={() => void handleShareSplit()} type="button">
@@ -388,7 +415,7 @@ export default function SessionSummaryView({
             )}
           </>
         )}
-      </section>
+      </motion.section>
 
       <details className="summary-match-list ss-block">
         <summary><h3>Matches played ({orderedMatches.length})</h3></summary>

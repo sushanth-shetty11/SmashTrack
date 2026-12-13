@@ -46,8 +46,8 @@ export default function WaitingPlayerChip({
         type="button"
         {...(onLiveCourt ? {} : bind)}
       >
-        <span>{name}</span>
-        <small>{onLiveCourt ? "Live" : restedLast ? `${played}M · Rested` : `${played}M`}</small>
+        <span className="pool-name">{name}</span>
+        <small>{onLiveCourt ? "On court now" : `${played} played${restedLast ? " · rested" : ""}`}</small>
       </button>
       {!onLiveCourt && menu}
     </>

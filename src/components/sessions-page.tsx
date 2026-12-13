@@ -3,6 +3,7 @@
 import { ArrowRight, CirclePlus, Copy, Pencil, Trash2 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import GetStarted from "@/components/get-started";
+import InstallBanner from "@/components/install-banner";
 import ConfirmDialog from "@/components/confirm-dialog";
 import LiveNow from "@/components/live-now";
 import SessionWorkflow from "@/components/session-workflow";
@@ -270,6 +271,8 @@ export default function SessionsPage({
         {canManage && <button className="button button-primary" onClick={onCreateSession} type="button"><CirclePlus size={15} />New session</button>}
       </div>
 
+      <InstallBanner />
+
       {error && <p className="form-error" role="alert">{error}</p>}
 
       {sessions.length === 0 && isLoading && <SkeletonList count={3} kind="card" />}
@@ -301,6 +304,7 @@ export default function SessionsPage({
         {orderedSessions.map((session, sessionIndex) => {
           const booker = playerMap.get(session.bookedByPlayerId);
           const matchCount = matchCountBySessionId.get(session.id) ?? 0;
+          const canOpenSession = (target: BadmintonSession) => target.status !== "cancelled" && (canManage || target.status === "completed" || target.status === "active");
 
           return (
             <SwipeRow
@@ -315,7 +319,15 @@ export default function SessionsPage({
                 }
                 : undefined}
             >
-            <article className={`sc-card sc-${session.status}`}>
+            <article
+              className={`sc-card sc-${session.status}${canOpenSession(session) ? " is-openable" : ""}`}
+              // The whole card opens the session; its own buttons (copy, edit, delete, open) keep their own actions.
+              onClick={canOpenSession(session) ? (event) => {
+                if ((event.target as HTMLElement).closest("button, a, input")) return;
+                haptic("tap");
+                onSelectSession(session.id);
+              } : undefined}
+            >
               <div className="sc-head">
                 <div className="sc-title">
                   <h2>{session.name}</h2>
@@ -353,8 +365,13 @@ export default function SessionsPage({
                   ) : canManage ? (
                     <button aria-label={`Delete summary for ${session.name}`} className="icon-button delete-session-button" onClick={() => requestDeleteSummary(session)} title="Delete session & settlements" type="button"><Trash2 size={15} /></button>
                   ) : null}
-                  {session.status !== "cancelled" && (canManage || session.status === "completed" || session.status === "active") && (
-                    <button className="button button-primary" onClick={() => onSelectSession(session.id)} type="button">
+                  {canOpenSession(session) && (
+                    <button
+                      aria-label={`${session.status === "completed" ? "Open summary of" : session.status === "active" ? "Open" : "Start"} ${session.name}`}
+                      className="button button-primary"
+                      onClick={() => onSelectSession(session.id)}
+                      type="button"
+                    >
                       {session.status === "completed" ? "Summary" : session.status === "active" ? "Open" : "Start"}
                       <ArrowRight size={14} />
                     </button>

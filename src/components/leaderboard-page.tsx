@@ -1,18 +1,20 @@
 "use client";
 
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Crown, Flame, Handshake, Target, Trophy, X } from "lucide-react";
+import { BadgeIndianRupee, Check, ChevronDown, ChevronLeft, ChevronRight, Crown, Flame, Handshake, Swords, Target, Trophy, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useMemo, useState, type ReactNode } from "react";
 import EmptyState from "@/components/empty-state";
 import FormDots from "@/components/form-dots";
 import Modal from "@/components/modal";
+import VersusBar from "@/components/versus-bar";
 import {
   buildLeaderboard,
   filterMatchesForScope,
   MIN_MATCHES_FOR_RANK,
+  rankMovement,
   type LeaderboardScope,
 } from "@/lib/leaderboard";
-import { formatSessionDate, type BadmintonSession } from "@/lib/finance";
+import { formatPaise, formatSessionDate, type BadmintonSession } from "@/lib/finance";
 import type { MatchRecord } from "@/lib/matches";
 import { getPlayerInitials, type Player } from "@/lib/players";
 import { springs } from "@/lib/motion";
@@ -51,14 +53,20 @@ export default function LeaderboardPage({
     return (id: string) => map.get(id) ?? "Removed player";
   }, [players]);
 
-  const board = useMemo(() => {
+  const { board, movement } = useMemo(() => {
     const inPeriod = filterMatchesForScope(matches, scope);
     // Anyone who played in the period counts, even if they are inactive now.
     const ids = new Set(players.filter((player) => player.isActive).map((player) => player.id));
     for (const match of inPeriod) {
       for (const id of [...match.teamAPlayerIds, ...match.teamBPlayerIds]) ids.add(id);
     }
-    return buildLeaderboard([...ids], inPeriod, scope.startsWith("session:") ? 1 : MIN_MATCHES_FOR_RANK);
+    const inSession = scope.startsWith("session:");
+    const minMatches = inSession ? 1 : MIN_MATCHES_FOR_RANK;
+    return {
+      board: buildLeaderboard([...ids], inPeriod, minMatches),
+      // "Since last session" only makes sense for the running tables, not for a single session.
+      movement: inSession ? new Map<string, number>() : rankMovement([...ids], inPeriod, minMatches),
+    };
   }, [matches, scope, players]);
 
   const sessionOptions = useMemo(() => {
@@ -217,6 +225,37 @@ export default function LeaderboardPage({
         </EmptyState>
       ) : (
         <>
+          {board.throne && (
+            <section aria-label="The throne" className="lb-throne">
+              <p className="lb-throne-eyebrow"><Crown aria-hidden="true" size={14} />{isSession ? "Session winner" : "On the throne"}</p>
+              <button className="lb-throne-name" onClick={() => onSelectPlayer(board.throne!.leaderId)} type="button">
+                {nameOf(board.throne.leaderId)}
+              </button>
+              <p className="lb-throne-sub">
+                {Math.round(ranked[0].winRate)}% win rate · {ranked[0].wins}W–{ranked[0].losses}L
+              </p>
+              <p className="lb-throne-race">
+                {board.throne.challengerId === null
+                  ? "No challenger yet — play more matches to join the race."
+                  : board.throne.leadPoints !== null && board.throne.leadPoints < 1
+                    ? `Level with ${nameOf(board.throne.challengerId)}. The next win takes the lead.`
+                    : `Leads ${nameOf(board.throne.challengerId)} by ${Math.round(board.throne.leadPoints ?? 0)} points${
+                      board.throne.winsToLevel > 0
+                        ? ` — ${nameOf(board.throne.challengerId)} needs ${board.throne.winsToLevel} more ${board.throne.winsToLevel === 1 ? "win" : "wins"} to level.`
+                        : " — one result could flip it."
+                    }`}
+              </p>
+              {board.streakCall && (
+                <p className="lb-throne-streak">
+                  <Flame aria-hidden="true" size={14} />
+                  {board.streakCall.kind === "win"
+                    ? `${nameOf(board.streakCall.playerId)} has won ${board.streakCall.streak} in a row. Who stops them?`
+                    : `${nameOf(board.streakCall.playerId)} has lost ${board.streakCall.streak} in a row. Time for a comeback.`}
+                </p>
+              )}
+            </section>
+          )}
+
           <section aria-label="Highlights" className="lb-highlights">
             {board.mostWins && (
               <Highlight
@@ -242,6 +281,14 @@ export default function LeaderboardPage({
                 value={nameOf(board.biggestPointDiff.playerId)}
               />
             )}
+            {board.topEarner && board.topEarner.netPaise > 0 && (
+              <Highlight
+                detail={`+${formatPaise(board.topEarner.netPaise)} won`}
+                icon={<BadgeIndianRupee size={15} />}
+                label="Top earner"
+                value={nameOf(board.topEarner.playerId)}
+              />
+            )}
             {board.bestPartnership && (
               <Highlight
                 detail={`${board.bestPartnership.wins} of ${board.bestPartnership.played} won together`}
@@ -252,8 +299,37 @@ export default function LeaderboardPage({
             )}
           </section>
 
+          {board.rivalries.length > 0 && (
+            <section aria-label="Rivalries" className="lb-rivalries">
+              <h2 className="lb-section-title"><Swords aria-hidden="true" size={15} />Rivalries</h2>
+              <ul>
+                {board.rivalries.map((rivalry) => {
+                  const [x, y] = rivalry.playerIds;
+                  const gap = Math.abs(rivalry.winsA - rivalry.winsB);
+                  const ahead = rivalry.winsA > rivalry.winsB ? x : y;
+                  return (
+                    <li key={`${x}:${y}`}>
+                      <VersusBar nameA={nameOf(x)} nameB={nameOf(y)} winsA={rivalry.winsA} winsB={rivalry.winsB} />
+                      <p className={`lb-rivalry-tag${gap <= 1 ? " is-close" : ""}`}>
+                        {gap === 0
+                          ? "Dead level — the next match decides it."
+                          : gap === 1
+                            ? `${nameOf(ahead)} is one win ahead. Anyone's game.`
+                            : `${nameOf(ahead)} leads by ${gap}. Time to hit back?`}
+                      </p>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+
           <ol className="lb-list">
-            {ranked.map((row, index) => (
+            {ranked.map((row, index) => {
+              const above = row.qualified && index > 0 ? ranked[index - 1] : null;
+              const winsBehind = above ? above.wins - row.wins : 0;
+              const moved = movement.get(row.playerId) ?? 0;
+              return (
               <motion.li
                 animate={{ opacity: 1, y: 0 }}
                 className={`lb-row${row.qualified ? "" : " is-unranked"}`}
@@ -263,8 +339,18 @@ export default function LeaderboardPage({
                 transition={{ ...springs.ui, delay: Math.min(index, 8) * 0.03 }}
               >
                 <button className="lb-open" onClick={() => onSelectPlayer(row.playerId)} type="button">
-                  <span className={`lb-rank${row.qualified && index < 3 ? ` is-top-${index + 1}` : ""}`}>
-                    {row.qualified ? index + 1 : "–"}
+                  <span className="lb-rank-cell">
+                    <span className={`lb-rank${row.qualified && index < 3 ? ` is-top-${index + 1}` : ""}`}>
+                      {row.qualified ? index + 1 : "–"}
+                    </span>
+                    {moved !== 0 && (
+                      <span
+                        aria-label={`${moved > 0 ? "Up" : "Down"} ${Math.abs(moved)} ${Math.abs(moved) === 1 ? "place" : "places"} since the last session`}
+                        className={`lb-move ${moved > 0 ? "is-up" : "is-down"}`}
+                      >
+                        {moved > 0 ? "▲" : "▼"}{Math.abs(moved)}
+                      </span>
+                    )}
                   </span>
                   <span className="player-avatar">{getPlayerInitials(nameOf(row.playerId))}</span>
                   <span className="lb-copy">
@@ -276,6 +362,13 @@ export default function LeaderboardPage({
                       {row.played} played · {row.wins}W–{row.losses}L
                       {row.currentStreak >= 2 ? ` · ${row.currentStreak}W streak` : ""}
                     </small>
+                    {above && (
+                      <small className="lb-chase">
+                        {winsBehind > 0
+                          ? `${winsBehind} ${winsBehind === 1 ? "win" : "wins"} behind ${nameOf(above.playerId)}`
+                          : `Chasing ${nameOf(above.playerId)}`}
+                      </small>
+                    )}
                     <span className="lb-bar" aria-hidden="true">
                       <span style={{ width: `${row.winRate}%` }} />
                     </span>
@@ -286,7 +379,8 @@ export default function LeaderboardPage({
                   </span>
                 </button>
               </motion.li>
-            ))}
+              );
+            })}
           </ol>
 
           {!isSession && ranked.some((row) => !row.qualified) && (

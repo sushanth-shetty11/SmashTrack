@@ -29,6 +29,12 @@ function setTheme(theme: Theme) {
   listeners.forEach((listener) => listener());
 }
 
+/** The current theme and a way to set it, for screens that offer more than the header's quick toggle. */
+export function useTheme() {
+  const theme = useSyncExternalStore(subscribe, readTheme, () => "light" as Theme);
+  return { theme, setTheme };
+}
+
 /** Sun/moon button: the icon turns and swaps when the theme changes. */
 export default function ThemeToggle({ className = "icon-button" }: { className?: string }) {
   const theme = useSyncExternalStore(subscribe, readTheme, () => "light" as Theme);

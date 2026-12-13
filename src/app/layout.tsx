@@ -1,7 +1,8 @@
 import type { Metadata, Viewport } from "next";
-import { Barlow_Condensed, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import { Barlow_Condensed, JetBrains_Mono, Plus_Jakarta_Sans, Baloo_2 } from "next/font/google";
 import Script from "next/script";
 import HapticsProvider from "@/components/haptics-provider";
+import MemePreloader from "@/components/meme-preloader";
 import PwaRegister from "@/components/pwa-register";
 import "./globals.css";
 
@@ -21,6 +22,12 @@ const monoFont = JetBrains_Mono({
   variable: "--font-mono",
   subsets: ["latin"],
   weight: ["500", "600", "700"],
+});
+
+const memeFont = Baloo_2({
+  variable: "--font-meme",
+  subsets: ["latin"],
+  weight: ["600", "700", "800"],
 });
 
 export const metadata: Metadata = {
@@ -57,7 +64,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${displayFont.variable} ${bodyFont.variable} ${monoFont.variable} h-full antialiased`}
+      className={`${displayFont.variable} ${bodyFont.variable} ${monoFont.variable} ${memeFont.variable} h-full antialiased`}
       suppressHydrationWarning
     >
       <body className="min-h-full flex flex-col">
@@ -71,6 +78,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         </Script>
         <PwaRegister />
         <HapticsProvider />
+        <MemePreloader />
         {children}
       </body>
     </html>

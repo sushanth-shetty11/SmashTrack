@@ -1,6 +1,8 @@
 "use client";
 
 import EmptyState from "@/components/empty-state";
+import { BanterStrip } from "@/components/banter-card";
+import { pickSettlementBanter } from "@/lib/memes";
 import { BadgeIndianRupee, Check, Share2 } from "lucide-react";
 import { motion } from "motion/react";
 import { useMemo, useState } from "react";
@@ -58,6 +60,7 @@ export default function SettlementPage({
   // Court fees stay separate by default; segmented bar switches to Combined + Court.
   const [includeCourtFees, setIncludeCourtFees] = useState(false);
   const [filterMode, setFilterMode] = useState<"all" | "open" | "settled">("all");
+  const [nudgeDismissed, setNudgeDismissed] = useState(false);
 
   const playerMap = useMemo(
     () => new Map(players.map((player) => [player.id, player.name])),
@@ -230,7 +233,27 @@ export default function SettlementPage({
           <button className="button button-primary" onClick={onGoToSessions} type="button">Open sessions</button>
         </EmptyState>
       ) : (
-        <div className="settlement-session-list">
+        <>
+          {!nudgeDismissed && filterMode !== "settled" && (() => {
+            const openSessionsCount = activeSessions.filter((session) => {
+              const sm = matches.filter((m) => m.sessionId === session.id);
+              const sp = partitionedPayments.bySessionId.get(session.id) ?? [];
+              const pending = includeCourtFees
+                ? getBettingOutstandingPaise(getCombinedBalances([session], sm, sp))
+                : getBettingOutstandingPaise(getBettingBalances(sm, sp)) + getCourtOutstandingPaise([session]);
+              return pending > 0;
+            }).length;
+            if (openSessionsCount === 0) return null;
+            return (
+              <div className="settlement-banter-wrap">
+                <BanterStrip
+                  onDismiss={() => setNudgeDismissed(true)}
+                  pick={pickSettlementBanter(openSessionsCount)}
+                />
+              </div>
+            );
+          })()}
+          <div className="settlement-session-list">
           {activeSessions.map((session) => {
             const sessionMatches = matches.filter((match) => match.sessionId === session.id);
             const sessionPayments = partitionedPayments.bySessionId.get(session.id) ?? [];
@@ -416,6 +439,7 @@ export default function SettlementPage({
             </section>
           )}
         </div>
+        </>
       )}
     </>
   );

@@ -10,6 +10,7 @@ import SessionWorkflow from "@/components/session-workflow";
 import { SkeletonList } from "@/components/skeleton";
 import SwipeRow from "@/components/swipe-row";
 import type { ToastOptions, ToastTone } from "@/hooks/use-toast";
+import { getBanterEnabled, pickToastBanter } from "@/lib/memes";
 import { haptic } from "@/lib/haptics";
 import {
   canDeleteSession,
@@ -210,7 +211,8 @@ export default function SessionsPage({
         return;
       }
       haptic("win");
-      onNotify(`Match #${match.matchNumber}: ${winnerNames} won`, "success", {
+      const banterSuffix = getBanterEnabled() ? ` · ${pickToastBanter(match.id)}` : "";
+      onNotify(`Match #${match.matchNumber}: ${winnerNames} won${banterSuffix}`, "success", {
         action: {
           label: "Undo",
           onClick: () => {

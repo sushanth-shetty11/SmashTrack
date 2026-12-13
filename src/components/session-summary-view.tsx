@@ -2,8 +2,10 @@
 
 import { Check, Copy, Crown, Share2, Trash2 } from "lucide-react";
 import { animate, motion, useMotionValue, useTransform } from "motion/react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import SettlementTransferRow from "@/components/settlement-transfer-row";
+import { BanterStrip } from "@/components/banter-card";
+import { getBanterEnabled, pickMvpBanter, subscribeBanter } from "@/lib/memes";
 import {
   formatPaise,
   formatSessionDate,
@@ -110,6 +112,7 @@ export default function SessionSummaryView({
   const [copiedCode, setCopiedCode] = useState(false);
   // Court fees stay separate by default; toggle ON to see combined "who pays whom".
   const [includeCourtFees, setIncludeCourtFees] = useState(false);
+  const banterOn = useSyncExternalStore(subscribeBanter, getBanterEnabled, () => true);
 
   const playerMap = useMemo(
     () => new Map(players.map((player) => [player.id, player])),
@@ -321,13 +324,24 @@ export default function SessionSummaryView({
         )}
       </motion.header>
 
+      {banterOn && mvpIds.size > 0 && (
+        <BanterStrip
+          pick={pickMvpBanter(
+            mvpResult.leaderboard.filter((entry) => mvpIds.has(entry.playerId)).map((entry) => entry.name).join(" & "),
+            mvpIds.size > 1,
+          )}
+        />
+      )}
+
       <motion.section className="ss-block" aria-label="Standings" {...riseIn(0.1)}>
         <div className="ss-block-head">
           <h3>Standings</h3>
           <span>
             {mvpResult.winners.length === 0
-              ? `MVP needs ${mvpResult.eligibleMinimumMatches}+ matches`
-              : mvpIds.size === 0 ? "Too close for an MVP" : "Ranked by win rate"}
+              ? (banterOn ? `Innu ${mvpResult.eligibleMinimumMatches}+ matches aagbeku` : `MVP needs ${mvpResult.eligibleMinimumMatches}+ matches`)
+              : mvpIds.size === 0
+                ? (banterOn ? "Full tight fight — MVP yaarilla!" : "Too close for an MVP")
+                : (banterOn ? "Nanu Naane, Yavaglu Naane · Win rate" : "Ranked by win rate")}
           </span>
         </div>
         <ol className="ss-standings">

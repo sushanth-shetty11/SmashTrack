@@ -11455,3 +11455,238 @@ svg.lucide {
 .sg-stepper input::placeholder { color: var(--muted); opacity: 0.45; }
 .sg-stepper.side-a,
 .sg-stepper.side-b { background: var(--surface); }
+
+
+/* ===== Banter & Memes ===== */
+.banter-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+  display: grid;
+  gap: var(--space-2);
+  overflow: hidden;
+  padding: var(--space-3);
+}
+.banter-card.tone-win {
+  background: linear-gradient(180deg, var(--settled-soft), var(--surface) 38%);
+}
+.banter-card.tone-loss {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 10%, transparent), var(--surface) 38%);
+}
+.banter-card-head {
+  align-items: flex-start;
+  display: flex;
+  gap: var(--space-2);
+  justify-content: space-between;
+}
+.banter-card-media {
+  background: var(--surface-muted);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  display: flex;
+  justify-content: center;
+  max-height: 260px;
+  overflow: hidden;
+  position: relative;
+  width: 100%;
+}
+.banter-card-media img,
+.banter-card-media video {
+  display: block;
+  max-height: 260px;
+  object-fit: contain;
+  width: 100%;
+}
+.banter-play-overlay {
+  align-items: center;
+  appearance: none;
+  background: rgba(15, 23, 42, 0.5);
+  border: 0;
+  color: #fff;
+  cursor: pointer;
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  position: absolute;
+}
+.banter-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.banter-copy strong {
+  font-family: var(--font-meme), cursive, sans-serif;
+  font-size: var(--text-lg);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.banter-copy p {
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface-muted));
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  border-radius: var(--radius-sm);
+  color: var(--accent);
+  font-family: var(--font-meme), cursive, sans-serif;
+  font-size: var(--text-md);
+  font-weight: 700;
+  justify-self: start;
+  letter-spacing: 0.01em;
+  line-height: 1.35;
+  margin: 4px 0 0;
+  opacity: 1;
+  overflow-wrap: anywhere;
+  padding: 5px 11px;
+}
+.banter-card.tone-win .banter-copy p {
+  background: color-mix(in srgb, var(--settled) 13%, var(--surface-muted));
+  border-color: color-mix(in srgb, var(--settled) 28%, transparent);
+  color: var(--settled);
+}
+.is-meme-copy {
+  color: var(--accent);
+  font-family: var(--font-meme), cursive, sans-serif;
+  font-size: var(--text-md);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.35;
+}
+.lb-throne .is-meme-copy {
+  color: #fde047;
+}
+.banter-sound-pill {
+  align-items: center;
+  appearance: none;
+  background: var(--ink);
+  border: 0;
+  border-radius: 999px;
+  color: var(--on-ink);
+  cursor: pointer;
+  display: inline-flex;
+  font-size: var(--text-2xs);
+  font-weight: 700;
+  gap: 5px;
+  padding: 5px 11px;
+}
+.banter-sound-pill.floating {
+  bottom: 10px;
+  box-shadow: var(--depth-2);
+  left: 10px;
+  position: absolute;
+  z-index: 2;
+}
+.banter-actions {
+  align-items: center;
+  display: flex;
+  flex: 0 0 auto;
+  gap: 2px;
+}
+.banter-icon-btn {
+  align-items: center;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  cursor: pointer;
+  display: inline-flex;
+  height: 30px;
+  justify-content: center;
+  width: 30px;
+}
+.banter-icon-btn:hover {
+  background: var(--surface-muted);
+  color: var(--foreground);
+}
+
+.banter-inline-frame {
+  border-radius: var(--radius-sm);
+  flex: 0 0 auto;
+  overflow: hidden;
+  width: 112px;
+}
+.banter-inline-frame img {
+  display: block;
+  height: auto;
+  object-fit: contain;
+  width: 100%;
+}
+
+.lb-throne-head {
+  align-items: flex-start;
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+}
+.lb-throne-main {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.lb-rivalries-head {
+  align-items: center;
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+  margin-bottom: var(--space-2);
+}
+.lb-rivalries-head .lb-section-title { margin-bottom: 0; }
+.lb-rivalries-head .banter-inline-frame { width: 96px; }
+
+.settlement-banter-wrap { margin-bottom: var(--space-3); }
+
+.banter-modal {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 440px;
+  padding: var(--space-4);
+}
+.banter-modal-head {
+  align-items: flex-start;
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+}
+.banter-modal-head strong {
+  display: block;
+  font-family: var(--font-meme), cursive, sans-serif;
+  font-size: var(--text-xl);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+}
+.banter-modal-head p {
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface-muted));
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  border-radius: var(--radius-sm);
+  color: var(--accent);
+  display: inline-block;
+  font-family: var(--font-meme), cursive, sans-serif;
+  font-size: var(--text-md);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.35;
+  margin: 6px 0 0;
+  opacity: 1;
+  padding: 5px 11px;
+}
+.banter-modal-media {
+  background: var(--surface-muted);
+  border-radius: var(--radius-md);
+  max-height: 65dvh;
+  overflow: hidden;
+}
+.banter-modal-media img,
+.banter-modal-media video {
+  display: block;
+  max-height: 65dvh;
+  object-fit: contain;
+  width: 100%;
+}
+
+/* Meme copy: Baloo 2 is rounded, friendly and stays legible at small sizes; weight does the "meme" work. */
+.banter-card .banter-copy strong,
+.banter-modal-head strong { font-weight: 800; letter-spacing: 0; }
+.banter-card .banter-copy p,
+.banter-modal-head p { font-weight: 600; line-height: 1.25; }

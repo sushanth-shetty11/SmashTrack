@@ -1,9 +1,10 @@
 "use client";
 
 import { ArrowRight, ClipboardList, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import EmptyState from "@/components/empty-state";
 import ConfirmDialog from "@/components/confirm-dialog";
+import { getBanterEnabled, subscribeBanter } from "@/lib/memes";
 import type { ToastTone } from "@/hooks/use-toast";
 import { formatPaise, type BadmintonSession } from "@/lib/finance";
 import { calculateBettingTransactions, formatPairNames, type MatchRecord } from "@/lib/matches";
@@ -40,6 +41,7 @@ export default function MatchesPage({
   const [filterStatus, setFilterStatus] = useState("all");
   const [filterDate, setFilterDate] = useState("");
   const [error, setError] = useState("");
+  const banterOn = useSyncExternalStore(subscribeBanter, getBanterEnabled, () => true);
   const [confirmAction, setConfirmAction] = useState<
     | { kind: "correct"; match: MatchRecord; winningTeam: "A" | "B" }
     | { kind: "delete"; match: MatchRecord }
@@ -184,7 +186,7 @@ export default function MatchesPage({
 
         {filteredMatches.length === 0 ? (
           <EmptyState
-            description="Finished matches appear here with scores and who won the bet."
+            description={banterOn ? "Innu shuru aagilla — Thika muchkond match aadona banni!" : "Finished matches appear here with scores and who won the bet."}
             icon={ClipboardList}
             title="No matches found"
           >

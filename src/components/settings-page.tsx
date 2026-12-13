@@ -1,10 +1,18 @@
 "use client";
 
-import { BadgeCheck, Download, LogOut, Moon, Sun, Users, Vibrate } from "lucide-react";
+import { BadgeCheck, Download, LogOut, Moon, Sparkles, Sun, Users, Vibrate, Volume2 } from "lucide-react";
 import { useSyncExternalStore } from "react";
 import { useTheme } from "@/components/theme-toggle";
 import { usePwaInstall } from "@/hooks/use-pwa-install";
 import { getHapticsEnabled, haptic, setHapticsEnabled, subscribeHaptics } from "@/lib/haptics";
+import {
+  getBanterEnabled,
+  getBanterSoundEnabled,
+  setBanterEnabled,
+  setBanterSoundEnabled,
+  subscribeBanter,
+  subscribeBanterSound,
+} from "@/lib/memes";
 import type { AuthUser, GroupSummary } from "@/lib/workspace-types";
 
 function displayName(user: AuthUser | null): string {
@@ -27,6 +35,8 @@ export default function SettingsPage({
   const { canPromptInstall, isStandalone, isIos, triggerInstall } = usePwaInstall();
   const { theme, setTheme } = useTheme();
   const hapticsOn = useSyncExternalStore(subscribeHaptics, getHapticsEnabled, () => true);
+  const banterOn = useSyncExternalStore(subscribeBanter, getBanterEnabled, () => true);
+  const banterSoundOn = useSyncExternalStore(subscribeBanterSound, getBanterSoundEnabled, () => true);
   const name = displayName(user);
 
   return (
@@ -79,6 +89,42 @@ export default function SettingsPage({
             <span aria-hidden="true" />
           </button>
         </div>
+
+        <div className="st-row">
+          <div className="st-row-text">
+            <strong><Sparkles aria-hidden="true" size={14} />Banter &amp; memes</strong>
+            <span>Kannada movie stickers and reaction clips on results.</span>
+          </div>
+          <button
+            aria-checked={banterOn}
+            aria-label="Banter and memes"
+            className="st-switch"
+            onClick={() => setBanterEnabled(!banterOn)}
+            role="switch"
+            type="button"
+          >
+            <span aria-hidden="true" />
+          </button>
+        </div>
+
+        {banterOn && (
+          <div className="st-row">
+            <div className="st-row-text">
+              <strong><Volume2 aria-hidden="true" size={14} />Meme video audio</strong>
+              <span>Play reaction clips with boosted sound on match results.</span>
+            </div>
+            <button
+              aria-checked={banterSoundOn}
+              aria-label="Meme video audio"
+              className="st-switch"
+              onClick={() => setBanterSoundEnabled(!banterSoundOn)}
+              role="switch"
+              type="button"
+            >
+              <span aria-hidden="true" />
+            </button>
+          </div>
+        )}
       </section>
 
       <section aria-labelledby="st-workspace" className="st-card">

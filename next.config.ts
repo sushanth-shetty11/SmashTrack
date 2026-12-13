@@ -16,6 +16,11 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        // Meme files never change under the same name, so let phones keep them instead of re-checking every time.
+        source: "/memes/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
+      {
         source: "/(.*)",
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },

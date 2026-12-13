@@ -2,9 +2,17 @@
 
 import { BadgeIndianRupee, Check, ChevronDown, ChevronLeft, ChevronRight, Crown, Flame, Handshake, Swords, Target, Trophy, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import EmptyState from "@/components/empty-state";
+import { BanterBadge } from "@/components/banter-card";
 import FormDots from "@/components/form-dots";
+import {
+  getBanterEnabled,
+  pickLeaderboardBanter,
+  pickRaceBanter,
+  pickStreakCallBanter,
+  subscribeBanter,
+} from "@/lib/memes";
 import Modal from "@/components/modal";
 import VersusBar from "@/components/versus-bar";
 import {
@@ -47,6 +55,7 @@ export default function LeaderboardPage({
   const [scope, setScope] = useState<LeaderboardScope>("all");
   const isSession = scope.startsWith("session:");
   const [pickerOpen, setPickerOpen] = useState(false);
+  const banterOn = useSyncExternalStore(subscribeBanter, getBanterEnabled, () => true);
 
   const nameOf = useMemo(() => {
     const map = new Map(players.map((player) => [player.id, player.name]));
@@ -227,30 +236,47 @@ export default function LeaderboardPage({
         <>
           {board.throne && (
             <section aria-label="The throne" className="lb-throne">
-              <p className="lb-throne-eyebrow"><Crown aria-hidden="true" size={14} />{isSession ? "Session winner" : "On the throne"}</p>
-              <button className="lb-throne-name" onClick={() => onSelectPlayer(board.throne!.leaderId)} type="button">
-                {nameOf(board.throne.leaderId)}
-              </button>
-              <p className="lb-throne-sub">
-                {Math.round(ranked[0].winRate)}% win rate · {ranked[0].wins}W–{ranked[0].losses}L
-              </p>
-              <p className="lb-throne-race">
+              <div className="lb-throne-head">
+                <div className="lb-throne-main">
+                  <p className="lb-throne-eyebrow"><Crown aria-hidden="true" size={14} />{isSession ? "Session winner" : "On the throne"}</p>
+                  <button className="lb-throne-name" onClick={() => onSelectPlayer(board.throne!.leaderId)} type="button">
+                    {nameOf(board.throne.leaderId)}
+                  </button>
+                  <p className="lb-throne-sub">
+                    {Math.round(ranked[0].winRate)}% win rate · {ranked[0].wins}W–{ranked[0].losses}L
+                  </p>
+                </div>
+                <BanterBadge
+                  pick={pickLeaderboardBanter({
+                    kind: board.streakCall?.kind === "loss" ? "loss-streak" : "throne",
+                    name: board.streakCall?.kind === "loss"
+                      ? nameOf(board.streakCall.playerId)
+                      : nameOf(board.throne.leaderId),
+                    streak: board.streakCall?.streak,
+                  })}
+                />
+              </div>
+              <p className={`lb-throne-race${banterOn ? " is-meme-copy" : ""}`}>
                 {board.throne.challengerId === null
-                  ? "No challenger yet — play more matches to join the race."
-                  : board.throne.leadPoints !== null && board.throne.leadPoints < 1
-                    ? `Level with ${nameOf(board.throne.challengerId)}. The next win takes the lead.`
-                    : `Leads ${nameOf(board.throne.challengerId)} by ${Math.round(board.throne.leadPoints ?? 0)} points${
-                      board.throne.winsToLevel > 0
-                        ? ` — ${nameOf(board.throne.challengerId)} needs ${board.throne.winsToLevel} more ${board.throne.winsToLevel === 1 ? "win" : "wins"} to level.`
-                        : " — one result could flip it."
-                    }`}
+                  ? (banterOn ? "Yaaru ilva? Banni ninamman, aadi nodona!" : "No challenger yet — play more matches to join the race.")
+                  : banterOn
+                    ? pickRaceBanter(nameOf(board.throne.challengerId), board.throne.leadPoints, board.throne.winsToLevel)
+                    : board.throne.leadPoints !== null && board.throne.leadPoints < 1
+                      ? `Level with ${nameOf(board.throne.challengerId)}. The next win takes the lead.`
+                      : `Leads ${nameOf(board.throne.challengerId)} by ${Math.round(board.throne.leadPoints ?? 0)} points${
+                        board.throne.winsToLevel > 0
+                          ? ` — ${nameOf(board.throne.challengerId)} needs ${board.throne.winsToLevel} more ${board.throne.winsToLevel === 1 ? "win" : "wins"} to level.`
+                          : " — one result could flip it."
+                      }`}
               </p>
               {board.streakCall && (
-                <p className="lb-throne-streak">
+                <p className={`lb-throne-streak${banterOn ? " is-meme-copy" : ""}`}>
                   <Flame aria-hidden="true" size={14} />
-                  {board.streakCall.kind === "win"
-                    ? `${nameOf(board.streakCall.playerId)} has won ${board.streakCall.streak} in a row. Who stops them?`
-                    : `${nameOf(board.streakCall.playerId)} has lost ${board.streakCall.streak} in a row. Time for a comeback.`}
+                  {banterOn
+                    ? pickStreakCallBanter(board.streakCall.kind, nameOf(board.streakCall.playerId), board.streakCall.streak)
+                    : board.streakCall.kind === "win"
+                      ? `${nameOf(board.streakCall.playerId)} has won ${board.streakCall.streak} in a row. Who stops them?`
+                      : `${nameOf(board.streakCall.playerId)} has lost ${board.streakCall.streak} in a row. Time for a comeback.`}
                 </p>
               )}
             </section>
@@ -301,7 +327,15 @@ export default function LeaderboardPage({
 
           {board.rivalries.length > 0 && (
             <section aria-label="Rivalries" className="lb-rivalries">
-              <h2 className="lb-section-title"><Swords aria-hidden="true" size={15} />Rivalries</h2>
+              <div className="lb-rivalries-head">
+                <h2 className="lb-section-title"><Swords aria-hidden="true" size={15} />Rivalries</h2>
+                <BanterBadge
+                  pick={pickLeaderboardBanter({
+                    kind: "rivalry",
+                    name: "Rivalries",
+                  })}
+                />
+              </div>
               <ul>
                 {board.rivalries.map((rivalry) => {
                   const [x, y] = rivalry.playerIds;
@@ -310,12 +344,18 @@ export default function LeaderboardPage({
                   return (
                     <li key={`${x}:${y}`}>
                       <VersusBar nameA={nameOf(x)} nameB={nameOf(y)} winsA={rivalry.winsA} winsB={rivalry.winsB} />
-                      <p className={`lb-rivalry-tag${gap <= 1 ? " is-close" : ""}`}>
-                        {gap === 0
-                          ? "Dead level — the next match decides it."
-                          : gap === 1
-                            ? `${nameOf(ahead)} is one win ahead. Anyone's game.`
-                            : `${nameOf(ahead)} leads by ${gap}. Time to hit back?`}
+                      <p className={`lb-rivalry-tag${gap <= 1 ? " is-close" : ""}${banterOn ? " is-meme-copy" : ""}`}>
+                        {banterOn
+                          ? gap === 0
+                            ? "Level ninamman — next match-e climax!"
+                            : gap === 1
+                              ? `${nameOf(ahead)} 1 win munde — thika tight fight!`
+                              : `${nameOf(ahead)} leads by ${gap} — thika muchkond tirugi hodi!`
+                          : gap === 0
+                            ? "Dead level — the next match decides it."
+                            : gap === 1
+                              ? `${nameOf(ahead)} is one win ahead. Anyone's game.`
+                              : `${nameOf(ahead)} leads by ${gap}. Time to hit back?`}
                       </p>
                     </li>
                   );

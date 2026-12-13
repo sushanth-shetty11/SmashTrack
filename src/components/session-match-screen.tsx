@@ -14,10 +14,12 @@ import {
   X,
 } from "lucide-react";
 import { AnimatePresence, LayoutGroup, animate, motion, useMotionValue, useTransform } from "motion/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import ConfirmDialog from "@/components/confirm-dialog";
 import Confetti from "@/components/confetti";
+import { BanterStrip } from "@/components/banter-card";
 import GamePointsEditor, { type EditableGameRow } from "@/components/game-points-editor";
+import { pickMatchBanter } from "@/lib/memes";
 import WaitingPlayerChip from "@/components/waiting-player-chip";
 import { clearLiveScoreDraft, useLiveScoreDraft } from "@/hooks/use-live-score-draft";
 import type { ToastTone } from "@/hooks/use-toast";
@@ -273,6 +275,9 @@ export default function SessionMatchScreen({
     return initialSuggestion?.teamB ?? [];
   });
   const [activeSide, setActiveSide] = useState<"A" | "B">("A");
+  const [dismissedBanterId, setDismissedBanterId] = useState<string | null>(null);
+  // The meme pick reads per-device history, so it renders only on the client to match what the server sent.
+  const isHydrated = useSyncExternalStore(() => () => {}, () => true, () => false);
   const [sittingOutIds, setSittingOutIds] = useState<string[]>([]);
   const [skippedMatchupKeys, setSkippedMatchupKeys] = useState<string[]>([]);
   const [suggestionReasons, setSuggestionReasons] = useState<string[]>([]);
@@ -1268,6 +1273,21 @@ export default function SessionMatchScreen({
                       );
                     })}
                   </div>
+                )}
+
+                {isHydrated && winnerSide && dismissedBanterId !== displayMatch.id && (
+                  <BanterStrip
+                    autoPlayVideo={outcomeSnapshot?.kind === "completed"}
+                    onDismiss={() => setDismissedBanterId(displayMatch.id)}
+                    pick={pickMatchBanter({
+                      matchId: displayMatch.id,
+                      winnerNames: winnerSide === "A" ? teamANames : teamBNames,
+                      loserNames: winnerSide === "A" ? teamBNames : teamANames,
+                      gamesWon: scoreSummary ? (winnerSide === "A" ? scoreSummary.gamesA : scoreSummary.gamesB) : 0,
+                      gamesLost: scoreSummary ? (winnerSide === "A" ? scoreSummary.gamesB : scoreSummary.gamesA) : 0,
+                      hasScores: Boolean(scoreSummary),
+                    })}
+                  />
                 )}
               </>
             ) : (
